@@ -42,8 +42,18 @@
     dark: cssVar("color-scheme").includes("dark")
   });
 
+  /* how the pond looks: quality, tiles or glyphs, weather, time of day. The URL (?quality=low&style=glyph&weather=rain&sky=off) first, then what was last chosen */
+  const LOOK_KEY = "ascii-koi-look";
+  const look0 = (() => { try { return JSON.parse(localStorage.getItem(LOOK_KEY)) || {}; } catch (e) { return {}; } })();
+  const pick = (k, ok, d) => { const v = q.get(k) ?? look0[k]; return ok.includes(v) ? v : d; };
+  const looks = {
+    quality: pick("quality", ["auto", "low", "med", "high"], "auto"), style: pick("style", ["tile", "glyph"], "tile"),
+    weather: pick("weather", ["auto", "none", "rain", "snow", "leaves"], "auto"), sky: pick("sky", ["on", "off"], "on")
+  };
+  const saveLooks = () => { try { localStorage.setItem(LOOK_KEY, JSON.stringify(looks)); } catch (e) { /* private window: not remembered */ } };
   const pond = createPond({
     canvas: pondCanvas, palette, reduce,
+    quality: looks.quality, style: looks.style, weather: looks.weather, sky: looks.sky !== "off",
     /* the title's box in pond pixels: the koi fade under it, so the letters can wear their colour */
     dim: () => { const r = box.getBoundingClientRect(); return r.width ? r : null; }
   });
@@ -66,16 +76,16 @@
   const look = { tint: pond.tint, light: pond.light };
   const title = AsciiMark(titleCanvas, () => ({
     text: current.title, font: `700 ${narrow() ? 120 : own ? 170 : 230}px ${serif}`,
-    cw: narrow() ? 4 : 7, ch: narrow() ? 5 : 9, maxW: Math.min(innerWidth * (narrow() ? 0.9 : 0.8), own ? 700 : 820), edge: true, glow: 1
+    cw: narrow() ? 4 : 7, ch: narrow() ? 5 : 9, maxW: Math.min(innerWidth * (narrow() ? 0.9 : 0.8), own ? 700 : 820), edge: true, glow: 1, bold: 0.012
   }), look);
   /* the day, drawn the same way as the clock, with crisp pixel spread and full colour */
   const tag = AsciiMark(tagCanvas, () => ({
     text: current.tag || " ", font: `700 ${narrow() ? 68 : 90}px ${serif}`,
-    cw: narrow() ? 4 : 5, ch: narrow() ? 5 : 6, maxW: Math.min(innerWidth * (narrow() ? 0.72 : 0.48), 460), tone: 0.96, edge: !narrow(), glow: 0.85
+    cw: narrow() ? 4 : 5, ch: narrow() ? 5 : 6, maxW: Math.min(innerWidth * (narrow() ? 0.72 : 0.48), 460), tone: 1, edge: !narrow(), glow: 0.85, bold: 0.022
   }), look);
   const dateMark = AsciiMark(dateCanvas, () => ({
-    text: current.date || " ", font: `700 ${narrow() ? 26 : 34}px ${serif}`,
-    cw: 3, ch: 4, maxW: Math.min(innerWidth * (narrow() ? 0.85 : 0.6), 560), tone: 1, edge: false, glow: 0.7
+    text: current.date || " ", font: `700 ${narrow() ? 32 : 40}px ${serif}`,
+    cw: 3, ch: 4, maxW: Math.min(innerWidth * (narrow() ? 0.85 : 0.6), 560), tone: 1, edge: false, glow: 0.7, bold: 0.03
   }), look);
   const clock = () => performance.now() / 1000;
   const buildWords = () => Promise.all([title.build(clock()), tag.build(clock() + 0.35), dateMark.build(clock() + 0.6)]);
@@ -579,6 +589,9 @@
     const n = "123".indexOf(e.key);
     if (n >= 0) setTheme(THEMES[n]);
     else if (e.key === "t" || e.key === "T") setTheme(THEMES[(THEMES.indexOf(root.dataset.theme) + 1) % 3]);
+    else if (e.key === "q" || e.key === "Q") cycleLook("quality", ["auto", "low", "med", "high"], v => pond.setQuality(v));
+    else if (e.key === "w" || e.key === "W") cycleLook("weather", ["auto", "none", "rain", "snow", "leaves"], v => pond.setWeather(v));
+    else if (e.key === "n" || e.key === "N") cycleLook("sky", ["on", "off"], v => pond.setSky(v === "on"));
     else if (e.key === " ") { e.preventDefault(); userPaused = pond.pause(); const ps = document.getElementById("pause-state"); if (ps) ps.textContent = userPaused ? "paused" : ""; }
   });
 
@@ -593,9 +606,18 @@
   const koiCountEl = document.getElementById("koi-count");
   function updateKoiCount() {
     if (!koiCountEl) return;
-    koiCountEl.textContent = `${pond.count} koi`;
+    koiCountEl.textContent = `${pond.count} koi${pond.qualityLevel !== "high" ? " · " + pond.qualityLevel : ""}`;
   }
   updateKoiCount();
+  /* Q quality · G tiles/glyphs · W weather · N time of day: each press steps to the next, shows it for a moment, and is remembered */
+  let flashTimer = 0;
+  function cycleLook(key, list, apply) {
+    looks[key] = list[(list.indexOf(looks[key]) + 1) % list.length];
+    apply(looks[key]); saveLooks();
+    if (!koiCountEl) return;
+    koiCountEl.textContent = `${{ quality: "quality", style: "style", weather: "weather", sky: "time of day" }[key]}: ${looks[key]}`;
+    clearTimeout(flashTimer); flashTimer = setTimeout(updateKoiCount, 2400);
+  }
 
   let resizeTimer = 0;
   addEventListener("resize", () => {

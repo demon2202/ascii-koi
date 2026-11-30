@@ -8,23 +8,23 @@
   /* Pond: a deep lake teal */
   --pond: #0e2a32;
   --ink: #f2ede4; --accent: #e8784f; --koi-light: #ece6da; --koi-dark: #3a3632;
-  --title-from: #ffffff; --title-to: #dad4c8; --title-glow: 1;
+  --title-from: #ffffff; --title-to: #ece6da; --title-glow: 1;
   color-scheme: dark;
 }
 :root[data-theme="black"] {
   --pond: #0d1315;
   --ink: #f2ede4; --accent: #e8784f; --koi-light: #ece6da; --koi-dark: #3a3632;
-  --title-from: #ffffff; --title-to: #d8d2c7; --title-glow: 1;
+  --title-from: #ffffff; --title-to: #ece6da; --title-glow: 1;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
   --pond: #dcd5c7;
   --ink: #070605; --accent: #b83f20; --koi-light: #cfc6b6; --koi-dark: #141210;
-  --title-from: #000000; --title-to: #0a0908; --title-glow: 0.25;
+  --title-from: #000000; --title-to: #000000; --title-glow: 0;
   color-scheme: light;
 }
 :root[data-theme="light"] .wordmark-date {
-  --title-from: #b8320e; --title-to: #7c1c04; --title-glow: 0.25;
+  --title-from: #000000; --title-to: #000000; --title-glow: 0;
 }
 
 * { box-sizing: border-box; }
@@ -139,9 +139,11 @@ body.paw-on { cursor: pointer; }
   gap: 8px;
   padding: 8px 10px;
   border-radius: 16px;
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  background: color-mix(in srgb, var(--ink) 2.5%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 14%, transparent), 0 8px 24px rgba(0, 0, 0, 0.14);
+  backdrop-filter: blur(6px) saturate(1.15);
+  -webkit-backdrop-filter: blur(6px) saturate(1.15);
 }
 .shortcut-grid {
   display: flex;
@@ -191,7 +193,8 @@ body.paw-on { cursor: pointer; }
   place-items: center;
   font-size: 22px;
   font-weight: 600;
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
   color: var(--ink);
   overflow: hidden;
   flex-shrink: 0;
