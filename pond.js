@@ -523,6 +523,19 @@
         }
         const tilt = Math.atan2(Math.sin(f.a - base), Math.cos(f.a - base));
         if (Math.abs(tilt) > maxTilt) turn -= Math.sign(tilt) * 1.4;
+        /* Steer gracefully around the clock / title box instead of fading behind it. */
+        if (lastBox && i < n) {
+          const b = lastBox, bm = 42 * k;
+          const ax = hx + Math.cos(f.a) * 48 * k, ay = hy + Math.sin(f.a) * 48 * k;
+          const inNow = hx > b.left - bm && hx < b.right + bm && hy > b.top - bm && hy < b.bottom + bm;
+          const inAhead = ax > b.left - bm && ax < b.right + bm && ay > b.top - bm && ay < b.bottom + bm;
+          if (inNow || inAhead) {
+            const cy = (b.top + b.bottom) * 0.5;
+            const aim = hy < cy ? (right ? -0.82 : Math.PI + 0.82) : (right ? 0.82 : Math.PI - 0.82);
+            const diff = Math.atan2(Math.sin(aim - f.a), Math.cos(aim - f.a));
+            turn += clamp(diff * (inNow ? 2.6 : 1.7), -2.4, 2.4);
+          }
+        }
         f.turn = lerp(f.turn, turn, Math.min(1, dt * 2));
         /* A paw hit the water: dart away from it. Food: rise and race to it. Later the curious ones swim back to look. */
         let hurry = 1;
@@ -732,26 +745,29 @@
             let ramp = null;
             if (kind === 3) { g = "o"; gC = Kc.white; gA = 0.95 * alphaBase; }
             else if (rim) {
-              g = lineGlyph(-ty * side, tx * side);
-              /* a cell the fish only part fills takes the character whose ink lies on the covered side */
-              if (shapes && cover < 0.95) {
-                let n6 = 0;
-                for (let q = 0; q < 6; q++) { edgeBits[q] = sample(x + EDGE6[q * 2] * cw, y + EDGE6[q * 2 + 1] * ch, L, flareL, flareR, sp, from, to) ? 1 : 0; n6 += edgeBits[q]; }
-                if (n6 > 0 && n6 < 6) g = matchGlyph(edgeBits);
+              if (pure) {
+                g = lineGlyph(-ty * side, tx * side);
+                /* a cell the fish only part fills takes the character whose ink lies on the covered side */
+                if (shapes && cover < 0.95) {
+                  let n6 = 0;
+                  for (let q = 0; q < 6; q++) { edgeBits[q] = sample(x + EDGE6[q * 2] * cw, y + EDGE6[q * 2 + 1] * ch, L, flareL, flareR, sp, from, to) ? 1 : 0; n6 += edgeBits[q]; }
+                  if (n6 > 0 && n6 < 6) g = matchGlyph(edgeBits);
+                }
               }
-              gC = mul(base, P.dark ? (sk === 2 ? 1.55 : 0.48) : 0.4);
-              gA = (P.dark ? 0.88 : 0) * alphaBase;
-            } else if (kind === 6) { g = "="; gC = mul(base, 0.55); gA = 0.8 * alphaBase; ramp = "="; }
-            else if (kind === 7) { g = "-"; gC = mul(base, 0.45); gA = 0.8 * alphaBase; ramp = "-"; }
+              gC = null; gA = 0;
+            } else if (kind === 6) { g = "="; gC = mul(base, 0.55); gA = (pure ? 0.8 : 0.35) * alphaBase; ramp = "="; }
+            else if (kind === 7) { g = "-"; gC = mul(base, 0.45); gA = (pure ? 0.8 : 0.35) * alphaBase; ramp = "-"; }
             else {
-              const idx = clamp(1 + Math.round((1.08 - lit) / 0.46 * 6) + (kind === 4 ? 2 : 0), 1, RAMP.length - 1);
-              g = RAMP[idx]; gC = mul(base, P.dark ? (sk === 0 ? 0.52 : 1.35) : 0.45); gA = 0.72 * alphaBase;
-              /* scale marks, staggered row by row, their arcs bulging toward the head */
-              if (kind === 1 && f.species !== "turtle" && cover > 0.9 && !((c + (r & 1)) & 1) && lit > 0.7) {
-                g = Math.abs(tx) > Math.abs(ty) * 0.8 ? (tx > 0 ? ")" : "(") : (ty > 0 ? "v" : "^"); ramp = g; gA = 0.62 * alphaBase;
-                gC = mul(base, P.dark ? (sk === 0 ? 0.6 : 1.45) : 0.42);
+              if (pure) {
+                const idx = clamp(1 + Math.round((1.08 - lit) / 0.46 * 6) + (kind === 4 ? 2 : 0), 1, RAMP.length - 1);
+                g = RAMP[idx]; gC = mul(base, P.dark ? (sk === 0 ? 0.52 : 1.35) : 0.45); gA = 0.72 * alphaBase;
               }
-              if (gl > 0.5 && kind !== 4) { g = "*"; gC = mixC(base, [255, 255, 255], 0.75); gA = (0.45 + 0.4 * gl) * alphaBase; ramp = null; }
+              /* sparse, subtle scale marks in tile mode so koi bodies read cleanly without visual noise */
+              if (kind === 1 && f.species !== "turtle" && cover > 0.9 && !((c + r) & 3) && lit > 0.72) {
+                g = Math.abs(tx) > Math.abs(ty) * 0.8 ? (tx > 0 ? ")" : "(") : (ty > 0 ? "v" : "^"); ramp = g; gA = (pure ? 0.62 : 0.26) * alphaBase;
+                gC = mul(base, P.dark ? (sk === 0 ? 0.6 : 1.35) : 0.48);
+              }
+              if (gl > 0.62 && kind !== 4) { g = "*"; gC = mixC(base, [255, 255, 255], 0.75); gA = (0.35 + 0.35 * gl) * alphaBase; ramp = null; }
             }
             if (cover >= 0.6 && !pure) {
               const si = (r + sdr) * cols + (c + sdc);
@@ -1079,7 +1095,7 @@
       const dark = !!c.dark, water = rgb(c.water), accent = rgb(c.accent), light = rgb(c.koiLight), black = rgb(c.koiDark), ink = rgb(c.ink);
       P = {
         dark, water, ink,
-        white: dark ? light : mixC(light, black, 0.14),
+        white: dark ? light : mixC(light, [255, 255, 255], 0.35),
         red: dark ? mixC(accent, [232, 92, 52], 0.5) : mixC(accent, [178, 42, 18], 0.7),
         black: dark ? mixC(black, [0, 0, 0], 0.2) : mixC(black, [0, 0, 0], 0.35),
         eye: dark ? [16, 15, 14] : [12, 11, 10],
@@ -1112,10 +1128,10 @@
         turtle: scheme([196, 160, 88], [104, 146, 92], [62, 88, 60])
       } : {
         course: scheme(P.red, P.white, P.black),
-        vermilion: scheme([176, 38, 22], [198, 188, 174], [16, 14, 13]),
-        gold: scheme([178, 116, 22], [176, 180, 184], [58, 42, 24]),
-        sakura: scheme([182, 76, 78], [202, 188, 176], [38, 34, 42]),
-        asagi: scheme([188, 62, 34], [180, 186, 190], [44, 72, 98]),
+        vermilion: scheme([176, 38, 22], [250, 247, 242], [16, 14, 13]),
+        gold: scheme([178, 116, 22], [244, 246, 248], [58, 42, 24]),
+        sakura: scheme([182, 76, 78], [252, 245, 240], [38, 34, 42]),
+        asagi: scheme([188, 62, 34], [238, 243, 248], [44, 72, 98]),
         turtle: scheme([150, 112, 50], [70, 104, 64], [42, 64, 42])
       };
       buildDecor();
@@ -1323,38 +1339,25 @@
       }
     }
 
-    /* ── the water's light, cached: caustics, light shafts and the faint glyphs they make, rebuilt 12 times a second ── */
-    let shaftV = null, shaftList = null, shaftN = 0, ambList = null, ambN = 0, ambG = null, ambA = null, sparkList = null, sparkN = 0, mark = null, fid = 0;
-    const BEAM = [0.2, 0.5, 0.8];
+    /* ── the water's light, cached: caustics and the faint glyphs they make, rebuilt 12 times a second ── */
+    let ambList = null, ambN = 0, ambG = null, ambA = null, sparkList = null, sparkN = 0, mark = null, fid = 0;
     function updateCaus() {
       const n = cols * rows, stamp = Math.floor(t * 12);
       if (!causV || causV.length !== n) {
-        causV = new Float32Array(n); shaftV = new Float32Array(n); shaftList = new Int32Array(n); ambList = new Int32Array(n);
+        causV = new Float32Array(n); ambList = new Int32Array(n);
         ambG = new Uint16Array(n); ambA = new Float32Array(n); mark = new Uint32Array(n); sparkList = new Int32Array(n); sparkN = 0;
         for (let i = 0; i < n; i++) if (h2(i % cols, (i / cols) | 0) < 0.022) sparkList[sparkN++] = i;
         causStamp = -1;
       }
       if (stamp === causStamp) return;
       causStamp = stamp;
-      const qn = Qn(), amt = qn.fx ? 0.03 + 0.97 * (skyOn ? skyState.day : 1) : 0;
-      const ang = 1.08, ca = Math.cos(ang), sa = Math.sin(ang), qLo = -vh * ca, span = vw * sa - qLo, reach = vw * ca + vh * sa;
-      ambN = 0; shaftN = 0;
+      const qn = Qn();
+      ambN = 0;
+      if (!qn.caus) { causV.fill(0); return; }
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-        const i = r * cols + c, x = c * cw + cw / 2, y = r * ch + ch / 2;
-        let cl = qn.caus ? causRaw(x, y) : 0, sh = 0;
-        if (amt > 0.02) {
-          const q = x * sa - y * ca, al = x * ca + y * sa;
-          for (let k = 0; k < 3; k++) {
-            const u = (q - (qLo + span * (BEAM[k] + 0.04 * Math.sin(t * 0.06 + k * 2.1)))) / (span * (0.026 + 0.01 * k));
-            if (u * u > 9) continue;
-            sh += Math.exp(-u * u) * (0.55 + 0.45 * noise(al / 170 + t * 0.08, k * 3.7, 3));
-          }
-          sh *= amt * clamp(1 - al / reach * 0.75, 0.15, 1);
-        }
-        causV[i] = cl; shaftV[i] = sh;
-        if (sh > 0.08) shaftList[shaftN++] = i;
-        const cb = cl + sh * 0.22;
-        if (cb > 0.8) { ambList[ambN++] = i; ambG[i] = cb > 0.94 ? 126 : cb > 0.87 ? 45 : 183; ambA[i] = Math.min(1, (cb - 0.8) * 1.3); }
+        const i = r * cols + c, cl = causRaw(c * cw + cw / 2, r * ch + ch / 2);
+        causV[i] = cl;
+        if (cl > 0.8) { ambList[ambN++] = i; ambG[i] = cl > 0.94 ? 126 : cl > 0.87 ? 45 : 183; ambA[i] = Math.min(1, (cl - 0.8) * 1.3); }
       }
     }
 
@@ -1497,21 +1500,21 @@
         { u: -1.4, v: 0,    ru: 0.52, rv: 0.38, col: bodyDk },
         { u: -2.3, v: 0,    ru: 0.38, rv: 0.26, col: bodyDk },
         { u: -3.0, v: 0,    ru: 0.24, rv: 0.18, col: bodyDk }, /* tail tip */
-        /* forewing pair — angled slightly back */
-        { u: 0.7, v: -1.6, ru: 1.4, rv: 0.38, col: wingC,  rot:  0.18 },
-        { u: 0.7, v:  1.6, ru: 1.4, rv: 0.38, col: wingC,  rot: -0.18 },
+        /* forewing pair — delicate, angled slightly back */
+        { u: 0.65, v: -1.35, ru: 1.15, rv: 0.28, col: wingC,  rot:  0.18 },
+        { u: 0.65, v:  1.35, ru: 1.15, rv: 0.28, col: wingC,  rot: -0.18 },
         /* hindwing pair — slightly shorter, offset further back */
-        { u: 0.1, v: -1.3, ru: 1.1, rv: 0.3,  col: wingVn, rot:  0.22 },
-        { u: 0.1, v:  1.3, ru: 1.1, rv: 0.3,  col: wingVn, rot: -0.22 },
+        { u: 0.1, v: -1.1, ru: 0.9, rv: 0.22,  col: wingVn, rot:  0.22 },
+        { u: 0.1, v:  1.1, ru: 0.9, rv: 0.22,  col: wingVn, rot: -0.22 },
       ];
       /* flapping: when fl=1, narrow the wings on the upstroke */
       if (flying && fl) {
-        parts[8].rv  = 0.14; parts[9].rv  = 0.14;
-        parts[10].rv = 0.11; parts[11].rv = 0.11;
+        parts[8].rv  = 0.11; parts[9].rv  = 0.11;
+        parts[10].rv = 0.09; parts[11].rv = 0.09;
       }
-      const a = 6.5 * K;
+      const a = 3.6 * K;
       /* shadow a little offset below-right */
-      paintCritter(parts, d.x + 4, d.y + 5, d.a, a, 0.9, true);
+      paintCritter(parts, d.x + 3, d.y + 4, d.a, a, 0.85, true);
       /* the dragonfly itself */
       paintCritter(parts, d.x, d.y, d.a, a, 1, false);
     }
@@ -1661,12 +1664,12 @@
           glyphAt((m.eye ? 111 : lumRamp(tile).charCodeAt(0)), pack(P.dark ? mul(tile, 1.12) : mul(tile, 0.85)), x + cw / 2, y + ch / 2);
           continue;
         }
-        /* rim cells get a noticeably darker shade so each creature has a visible silhouette boundary */
-        const drawCol = edge ? mul(m.col, P.dark ? 0.55 : 0.42) : tile;
+        /* outline-free in light water; subtle shading on dark water */
+        const drawCol = edge && P.dark ? mul(tile, 0.85) : tile;
         ctx.globalAlpha = 0.97 * dm * (cover >= 0.4 ? 1 : cover * 1.8); ctx.fillStyle = css(pack(drawCol));
         const x0 = sn(x + gap), y0 = sn(y + gap); ctx.fillRect(x0, y0, sn(x + cw - gap) - x0, sn(y + ch - gap) - y0);
-        ctx.globalAlpha = (m.eye ? 0.95 : (edge ? (P.dark ? 0.65 : 0.55) : (P.dark ? 0.4 : 0.22))) * dm;
-        glyphAt(m.eye ? 111 : lumRamp(tile).charCodeAt(0), pack(m.eye ? [30, 26, 20] : mul(m.col, P.dark ? 0.42 : 0.32)), x + cw / 2, y + ch / 2);
+        ctx.globalAlpha = (m.eye ? 0.95 : (P.dark ? 0.3 : 0.14)) * dm;
+        glyphAt(m.eye ? 111 : lumRamp(tile).charCodeAt(0), pack(m.eye ? [30, 26, 20] : mul(m.col, P.dark ? 0.5 : 0.4)), x + cw / 2, y + ch / 2);
       }
     }
     const probeN = { nu: 0, nv: 0, q: 0 };
@@ -1904,69 +1907,27 @@
         if (s.g) { ctx.globalAlpha = s.ga * dm; glyphAt(s.g, s.grgb, x + cw / 2, y + ch / 2); }
       }
     }
-    /* a shaft of light: a faint tile where it falls, warm by day */
-    function drawShafts() {
-      if (!shaftN) return;
-      if (glyphMode()) {
-        const lc = pack(P.dark ? [255, 244, 210] : [255, 252, 238]);
-        for (let q = 0; q < shaftN; q++) { const i = shaftList[q], x = (i % cols) * cw + cw / 2, y = ((i / cols) | 0) * ch + ch / 2; ctx.globalAlpha = Math.min(0.5, shaftV[i] * 0.55); glyphAt(46, lc, x, y); }
-        return;
-      }
-      const col = css(pack(P.dark ? [255, 244, 210] : [255, 252, 238])), k = P.dark ? 0.05 : 0.12, gap = Math.max(0.8, cw * 0.14), sn = v => Math.round(v * dpr) / dpr;
-      ctx.fillStyle = col;
-      for (let q = 0; q < shaftN; q++) {
-        const i = shaftList[q], x = (i % cols) * cw, y = ((i / cols) | 0) * ch;
-        ctx.globalAlpha = shaftV[i] * k;
-        const x0 = sn(x + gap), y0 = sn(y + gap); ctx.fillRect(x0, y0, sn(x + cw - gap) - x0, sn(y + ch - gap) - y0);
-      }
-    }
-
-    function drawBed() { drawShafts(); drawMoon(); drawStones(); }
+    function drawBed() { drawMoon(); drawStones(); }
     function drawSurface() { drawDrift(); drawFry(); }
     function drawAbove() { drawFrog(); drawDuck(); drawDragon(); drawFlies(); drawWeather(); drawTufts(); }
 
-    /* the end of the frame: the light of the hour over everything, and the vignette at the edges */
-    let vig = null, vigKey = "";
+    /* the end of the frame: subtle rain/night wash (the vignette is composited in CSS for zero CPU cost) */
     function drawFinish() {
-      const qn = Qn();
       if (skyOn && P.tintK > 0.01) {
         const ss = skyState, wa = P.dark ? Math.min(0.2, ss.night * 0.18 + ss.k * 0.05) : ss.k * 0.08;
-        if (wa > 0.02) { ctx.globalAlpha = wa; ctx.fillStyle = css(pack(P.dark && ss.night > 0.5 ? [8, 14, 44] : ss.tint)); ctx.fillRect(0, 0, vw, vh); }
+        if (wa > 0.04) { ctx.globalAlpha = wa; ctx.fillStyle = css(pack(P.dark && ss.night > 0.5 ? [8, 14, 44] : ss.tint)); ctx.fillRect(0, 0, vw, vh); }
       }
       if (weatherNow === "rain") { ctx.globalAlpha = 0.1; ctx.fillStyle = P.dark ? "#142238" : "#6a7a8a"; ctx.fillRect(0, 0, vw, vh); }
-      if (qn.fx) {
-        /* the vignette is worked out once, at a quarter of the size, and stretched over the frame: a smooth shade needs no more */
-        const key = vw + "x" + vh + P.dark;
-        if (!vig || vigKey !== key) {
-          vigKey = key;
-          const vc = vig && vig.canvas ? vig.canvas : document.createElement("canvas"), sw = Math.max(8, Math.ceil(vw / 4)), shh = Math.max(8, Math.ceil(vh / 4));
-          vc.width = sw; vc.height = shh;
-          const g = vc.getContext("2d"), gr = g.createRadialGradient(sw / 2, shh / 2, Math.hypot(sw, shh) * 0.245, sw / 2, shh / 2, Math.hypot(sw, shh) / 2);
-          gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, P.dark ? "rgba(0,0,0,0.5)" : "rgba(70,50,30,0.22)");
-          g.clearRect(0, 0, sw, shh); g.fillStyle = gr; g.fillRect(0, 0, sw, shh);
-          vig = { canvas: vc };
-        }
-        /* the shade is clear inside the middle rectangle (its gradient starts beyond the rectangle's corners), so only the four border bands are blended, with no seam */
-        ctx.globalAlpha = 1;
-        const vc = vig.canvas, sw = vc.width, sh2 = vc.height, bx = Math.ceil(vw * 0.26), by = Math.ceil(vh * 0.26), sbx = Math.ceil(sw * 0.26), sby = Math.ceil(sh2 * 0.26);
-        ctx.drawImage(vc, 0, 0, sbx, sh2, 0, 0, bx, vh);
-        ctx.drawImage(vc, sw - sbx, 0, sbx, sh2, vw - bx, 0, bx, vh);
-        ctx.drawImage(vc, sbx, 0, sw - 2 * sbx, sby, bx, 0, vw - 2 * bx, by);
-        ctx.drawImage(vc, sbx, sh2 - sby, sw - 2 * sbx, sby, bx, vh - by, vw - 2 * bx, by);
-      }
     }
 
     function render() {
       for (const i of touched) { tileA[i] = 0; glyphA[i] = 0; tintA[i] = 0; }
       touched.length = 0;
       shade.fill(0);
-      /* Koi fade under the title and ease back in around it: a clear space for the clock, and the letters take on their colour. */
-      const box = opts.dim ? opts.dim() : null, pad = cw * 4;
+      /* Koi steer around the title box rather than ghosting behind it, keeping full colour. */
+      const box = opts.dim ? opts.dim() : null;
       lastBox = box;
-      const dimAt = box ? (x, y) => {
-        const d = Math.hypot(Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom));
-        return 0.46 + 0.54 * sstep(0, pad, d);
-      } : () => 1;
+      const dimAt = () => 1;
       const order = fish.filter(f => f.seen > 0).sort((a, b) => a.depth - b.depth);
       fadeAt = dimAt;
       updateCaus();
