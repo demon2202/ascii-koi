@@ -1,11 +1,9 @@
-/* ASCII Koi: three waters. Each is a set of tokens; the pond reads them from :root.
-   One colour of water, the koi as the only texture, a faint caustic net, and a clear space for the clock. */
 @font-face { font-family: "Noto Serif Display"; font-weight: 700; font-display: swap; src: url("fonts/noto-serif-display-700.woff2") format("woff2"); }
 @font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url("fonts/geist-mono.woff2") format("woff2"); }
 
 :root,
 :root[data-theme="pond"] {
-  /* Pond: a deep lake teal */
+
   --pond: #0e2a32;
   --ink: #f2ede4; --accent: #e8784f; --koi-light: #ece6da; --koi-dark: #3a3632;
   --title-from: #ffffff; --title-to: #ece6da; --title-glow: 1;
@@ -53,11 +51,10 @@ body::after {
 .wordmark, .wordmark-tag, .wordmark-date { display: block; }
 .wordmark-tag { margin-top: -38px; }
 .wordmark-date { margin-top: -18px; }
-/* the title's light, blurred behind the letters */
+
 .mark-glow { position: absolute; z-index: -1; pointer-events: none; filter: blur(var(--blur, 14px)); }
 @media (max-width: 720px) { .wordmark-tag { margin-top: -18px; } .wordmark-date { margin-top: -8px; } }
 
-/* the old water, with a widening hole that shows the new one */
 @property --r { syntax: "<length>"; inherits: false; initial-value: 0px; }
 #snap { z-index: 2; pointer-events: none; opacity: 0; --r: 0px; }
 #snap.show { opacity: 1; -webkit-mask: radial-gradient(circle at var(--x, 50%) var(--y, 50%), transparent var(--r), #000 calc(var(--r) + 28px)); mask: radial-gradient(circle at var(--x, 50%) var(--y, 50%), transparent var(--r), #000 calc(var(--r) + 28px)); }
@@ -134,7 +131,6 @@ body::after {
 @media (hover: none) { .hint .mouse { display: none; } }
 @media (hover: hover) { .hint .touch { display: none; } }
 
-/* ── quick-access shortcuts ── */
 .shortcuts {
   pointer-events: auto;
   margin-top: 28px;

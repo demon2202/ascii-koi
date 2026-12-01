@@ -1,12 +1,3 @@
-/*
- * The page around the pond: the clock and the day (or your own words) in
- * character cells, the date under them, the three waters, and the controls.
- *
- *   ?theme=pond|black|light    the water (remembered when you switch)
- *   ?title=One%20Page&tag=is%20all%20you%20need   your own words instead of the clock
- *   ?ui=0                       no controls (for a wallpaper or a recording)
- *   keys: 1 2 3 or T for the water, space to pause
- */
 (() => {
   "use strict";
   const { createPond, AsciiMark } = window.AsciiKoi;
@@ -17,10 +8,9 @@
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const store = {
     get() { try { return localStorage.getItem(KEY); } catch (e) { return null; } },
-    set(v) { try { localStorage.setItem(KEY, v); } catch (e) { /* private window: not remembered */ } }
+    set(v) { try { localStorage.setItem(KEY, v); } catch (e) {  } }
   };
 
-  /* the water: the URL, then a page that fixes it (light.html …), then the last one chosen, then the pond */
   const fixed = root.dataset.lock;
   const first = [q.get("theme"), fixed, store.get(), "pond"].find(v => THEMES.includes(v));
   root.dataset.theme = first;
@@ -42,7 +32,6 @@
     dark: cssVar("color-scheme").includes("dark")
   });
 
-  /* how the pond looks: quality, tiles or glyphs, weather, time of day. The URL (?quality=low&style=glyph&weather=rain&sky=off) first, then what was last chosen */
   const LOOK_KEY = "ascii-koi-look";
   const look0 = (() => { try { return JSON.parse(localStorage.getItem(LOOK_KEY)) || {}; } catch (e) { return {}; } })();
   const pick = (k, ok, d) => { const v = q.get(k) ?? look0[k]; return ok.includes(v) ? v : d; };
@@ -50,17 +39,16 @@
     quality: pick("quality", ["auto", "low", "med", "high"], "auto"), style: pick("style", ["tile", "glyph"], "tile"),
     weather: pick("weather", ["auto", "none", "rain", "snow", "leaves"], "auto"), sky: pick("sky", ["on", "off"], "on")
   };
-  const saveLooks = () => { try { localStorage.setItem(LOOK_KEY, JSON.stringify(looks)); } catch (e) { /* private window: not remembered */ } };
+  const saveLooks = () => { try { localStorage.setItem(LOOK_KEY, JSON.stringify(looks)); } catch (e) {  } };
   const pond = createPond({
     canvas: pondCanvas, palette, reduce,
     quality: looks.quality, style: looks.style, weather: looks.weather, sky: looks.sky !== "off",
-    /* the title's box in pond pixels: the koi fade under it, so the letters can wear their colour */
+
     dim: () => { const r = box.getBoundingClientRect(); return r.width ? r : null; }
   });
   pond.size(innerWidth, innerHeight);
   window.AsciiKoi.pond = pond;
 
-  /* ── the words: the time as the title, the day under it, then the date ── */
   const own = q.get("title");
   const narrow = () => innerWidth < 720;
   const words = () => {
@@ -72,13 +60,13 @@
   };
   let current = words();
   const serif = `"Noto Serif Display", "Iowan Old Style", Georgia, serif`;
-  /* the words take on the koi colour and the water's light in the pond under them */
+
   const look = { tint: pond.tint, light: pond.light };
   const title = AsciiMark(titleCanvas, () => ({
     text: current.title, font: `700 ${narrow() ? 120 : own ? 170 : 230}px ${serif}`,
     cw: narrow() ? 4 : 7, ch: narrow() ? 5 : 9, maxW: Math.min(innerWidth * (narrow() ? 0.9 : 0.8), own ? 700 : 820), edge: true, glow: 1, bold: 0.012
   }), look);
-  /* the day, drawn the same way as the clock, with crisp pixel spread and full colour */
+
   const tag = AsciiMark(tagCanvas, () => ({
     text: current.tag || " ", font: `700 ${narrow() ? 68 : 90}px ${serif}`,
     cw: narrow() ? 4 : 5, ch: narrow() ? 5 : 6, maxW: Math.min(innerWidth * (narrow() ? 0.72 : 0.48), 460), tone: 1, edge: !narrow(), glow: 0.85, bold: 0.022
@@ -95,7 +83,7 @@
   function frame(now) {
     requestAnimationFrame(frame);
     if (document.hidden) return;
-    /* the words redraw at about 15 fps, like a sign; the koi under them move at full rate */
+
     if (now - lastWords < 66) return;
     lastWords = now;
     const s = now / 1000;
@@ -106,17 +94,12 @@
     }
   }
 
-  /* ── the waters ── */
   const snap = document.getElementById("snap");
   const picks = [...document.querySelectorAll("[data-theme-pick]")];
   function mark() {
     for (const b of picks) b.setAttribute("aria-checked", String(b.dataset.themePick === root.dataset.theme));
   }
-  /*
-   * A new water spreads like a ripple from where you chose it: the old frame
-   * (pond, words and their glow) is kept on a canvas on top, and a widening
-   * hole in it shows the new water underneath.
-   */
+
   function setTheme(name, at) {
     if (!THEMES.includes(name) || name === root.dataset.theme) return;
     const dpr = pondCanvas.width / innerWidth;
@@ -155,7 +138,6 @@
   });
   mark();
 
-  /* ── the hands, paw toggle & dock toggle ── */
   const PAW_KEY = "ascii-koi-paw";
   const DOCK_KEY = "ascii-koi-dock";
   const pawBtn = document.getElementById("paw-toggle");
@@ -179,13 +161,13 @@
   pawBtn?.addEventListener("click", e => {
     e.stopPropagation();
     pawEnabled = !pawEnabled;
-    try { localStorage.setItem(PAW_KEY, pawEnabled ? "1" : "0"); } catch (e) { /* private window */ }
+    try { localStorage.setItem(PAW_KEY, pawEnabled ? "1" : "0"); } catch (e) {  }
     syncPawUi();
   });
   dockBtn?.addEventListener("click", e => {
     e.stopPropagation();
     dockOpen = !dockOpen;
-    try { localStorage.setItem(DOCK_KEY, dockOpen ? "1" : "0"); } catch (e) { /* private window */ }
+    try { localStorage.setItem(DOCK_KEY, dockOpen ? "1" : "0"); } catch (e) {  }
     syncDockUi();
   });
   syncPawUi();
@@ -196,7 +178,7 @@
   const feedAt = (x, y) => { const now = performance.now(); if (now - fedAt < 500) return; fedAt = now; pond.feed(x, y); };
   addEventListener("pointerdown", e => {
     if (e.button !== 0 || onUi(e)) return;
-    /* a tap is a paw (when enabled), a long press is food */
+
     if (e.pointerType === "touch" || e.pointerType === "pen") {
       clearTimeout(held?.timer);
       held = { x: e.clientX, y: e.clientY, at: performance.now(), timer: setTimeout(() => { if (held) { feedAt(held.x, held.y); held = null; } }, 450) };
@@ -214,7 +196,6 @@
     feedAt(e.clientX, e.clientY);
   });
 
-  /* ── quick-access shortcuts (user-managed + chrome.storage.sync backup + drag-reorder) ── */
   const CUSTOM_KEY = "ascii-koi-shortcuts";
   const readShortcuts = () => {
     try {
@@ -223,9 +204,9 @@
     } catch (e) { return []; }
   };
   const writeShortcuts = v => {
-    try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(v)); } catch (e) { /* private window */ }
+    try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(v)); } catch (e) {  }
     if (typeof chrome !== "undefined" && chrome.storage?.sync) {
-      try { chrome.storage.sync.set({ [CUSTOM_KEY]: v }); } catch (e) { /* ignore quota/unavailable */ }
+      try { chrome.storage.sync.set({ [CUSTOM_KEY]: v }); } catch (e) {  }
     }
   };
   const faviconUrl = url => {
@@ -247,7 +228,6 @@
     try { return new URL(url).hostname.replace(/^www\./, ""); } catch (e) { return url; }
   };
 
-  /* formMode: null | { mode: "add" } | { mode: "edit", idx: number } */
   let formMode = null;
   let dragIdx = -1;
 
@@ -595,21 +575,19 @@
     else if (e.key === " ") { e.preventDefault(); userPaused = pond.pause(); const ps = document.getElementById("pause-state"); if (ps) ps.textContent = userPaused ? "paused" : ""; }
   });
 
-  /* the controls fade out while you leave the mouse alone */
   let idle = 0;
   const wake = () => { ui.classList.remove("idle"); clearTimeout(idle); idle = setTimeout(() => ui.classList.add("idle"), 3500); };
   addEventListener("pointermove", wake);
   addEventListener("keydown", wake);
   wake();
 
-  /* ── koi count ── */
   const koiCountEl = document.getElementById("koi-count");
   function updateKoiCount() {
     if (!koiCountEl) return;
     koiCountEl.textContent = `${pond.count} koi${pond.qualityLevel !== "high" ? " · " + pond.qualityLevel : ""}`;
   }
   updateKoiCount();
-  /* Q quality · G tiles/glyphs · W weather · N time of day: each press steps to the next, shows it for a moment, and is remembered */
+
   let flashTimer = 0;
   function cycleLook(key, list, apply) {
     looks[key] = list[(list.indexOf(looks[key]) + 1) % list.length];
@@ -628,6 +606,6 @@
 
   pond.start();
   buildWords().then(() => { box.classList.add("go"); requestAnimationFrame(frame); });
-  /* canvas text cannot trigger a webfont load; redraw once the mono face is in */
+
   document.fonts?.load(`600 12px "Geist Mono"`).then(() => pond.colors());
 })();
