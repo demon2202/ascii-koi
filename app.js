@@ -22,8 +22,8 @@
   const srTitle = document.getElementById("sr-title");
   const dateCanvas = document.getElementById("intro-date");
   const ui = document.getElementById("ui");
-  if (q.get("ui") === "0") ui.hidden = true;
-  if (location.protocol === "chrome-extension:") document.getElementById("gh")?.remove();
+  const bare = q.get("ui") === "0";
+  if (bare) root.classList.add("bare");
 
   const cssVar = n => getComputedStyle(root).getPropertyValue(n).trim();
   const palette = () => ({
@@ -37,14 +37,16 @@
   const pick = (k, ok, d) => { const v = q.get(k) ?? look0[k]; return ok.includes(v) ? v : d; };
   const looks = {
     quality: pick("quality", ["auto", "low", "med", "high"], "auto"), style: pick("style", ["tile", "glyph"], "tile"),
-    weather: pick("weather", ["auto", "none", "rain", "snow", "leaves"], "auto"), sky: pick("sky", ["on", "off"], "on")
+    weather: pick("weather", ["auto", "none", "rain", "snow", "leaves"], "auto"), sky: pick("sky", ["on", "off"], "on"),
+    crisptext: pick("crisptext", ["on", "off"], "off"), lure: pick("lure", ["on", "off"], "on")
   };
   const saveLooks = () => { try { localStorage.setItem(LOOK_KEY, JSON.stringify(looks)); } catch (e) {  } };
   const pond = createPond({
     canvas: pondCanvas, palette, reduce,
     quality: looks.quality, style: looks.style, weather: looks.weather, sky: looks.sky !== "off",
-
-    dim: () => { const r = box.getBoundingClientRect(); return r.width ? r : null; }
+    idleMs: q.get("fps") === "60" ? 0 : 33,
+    dim: () => [box, document.getElementById("search"), document.getElementById("shortcuts")]
+      .map(el => el && !el.hidden ? el.getBoundingClientRect() : null).filter(r => r && r.width && r.height)
   });
   pond.size(innerWidth, innerHeight);
   window.AsciiKoi.pond = pond;
@@ -64,22 +66,22 @@
   const look = { tint: pond.tint, light: pond.light };
   const title = AsciiMark(titleCanvas, () => ({
     text: current.title, font: `700 ${narrow() ? 120 : own ? 170 : 230}px ${serif}`,
-    cw: narrow() ? 4 : 7, ch: narrow() ? 5 : 9, maxW: Math.min(innerWidth * (narrow() ? 0.9 : 0.8), own ? 700 : 820), edge: true, glow: 1, bold: 0.012
+    cw: narrow() ? 4 : 7, ch: narrow() ? 5 : 9, maxW: Math.min(innerWidth * (narrow() ? 0.9 : 0.8), own ? 700 : 820), edge: true, glow: 1, bold: 0.012, base: looks.crisptext !== "on" ? 0 : 0.86
   }), look);
 
   const tag = AsciiMark(tagCanvas, () => ({
     text: current.tag || " ", font: `700 ${narrow() ? 68 : 90}px ${serif}`,
-    cw: narrow() ? 4 : 5, ch: narrow() ? 5 : 6, maxW: Math.min(innerWidth * (narrow() ? 0.72 : 0.48), 460), tone: 1, edge: !narrow(), glow: 0.85, bold: 0.022
+    cw: narrow() ? 4 : 5, ch: narrow() ? 5 : 6, maxW: Math.min(innerWidth * (narrow() ? 0.72 : 0.48), 460), tone: 1, edge: !narrow(), glow: 0.85, bold: 0.022, base: looks.crisptext !== "on" ? 0 : 0.92
   }), look);
   const dateMark = AsciiMark(dateCanvas, () => ({
     text: current.date || " ", font: `700 ${narrow() ? 32 : 40}px ${serif}`,
-    cw: 3, ch: 4, maxW: Math.min(innerWidth * (narrow() ? 0.85 : 0.6), 560), tone: 1, edge: false, glow: 0.7, bold: 0.03
+    cw: 3, ch: 4, maxW: Math.min(innerWidth * (narrow() ? 0.85 : 0.6), 560), tone: 1, edge: false, glow: 0.7, bold: 0.03, base: looks.crisptext !== "on" ? 0 : 0.96
   }), look);
   const clock = () => performance.now() / 1000;
   const buildWords = () => Promise.all([title.build(clock()), tag.build(clock() + 0.35), dateMark.build(clock() + 0.6)]);
   srTitle.textContent = own ? `${current.title} ${current.tag}` : "ASCII Koi";
 
-  let lastWords = 0;
+  let lastWords = 0, lastMinute = new Date().getMinutes();
   function frame(now) {
     requestAnimationFrame(frame);
     if (document.hidden) return;
@@ -89,8 +91,12 @@
     const s = now / 1000;
     title.draw(s); tag.draw(s); dateMark.draw(s);
     if (!own) {
-      const w = words();
-      if (w.title !== current.title || w.tag !== current.tag || w.date !== current.date) { current = w; buildWords(); }
+      const m = new Date().getMinutes();
+      if (m !== lastMinute) {
+        lastMinute = m;
+        const w = words();
+        if (w.title !== current.title || w.tag !== current.tag || w.date !== current.date) { current = w; buildWords(); }
+      }
     }
   }
 
@@ -127,6 +133,7 @@
     }
     root.dataset.theme = name;
     if (!fixed) store.set(name);
+    title.refresh(); tag.refresh(); dateMark.refresh();
     pond.colors();
     mark();
   }
@@ -142,6 +149,14 @@
   const DOCK_KEY = "ascii-koi-dock";
   const pawBtn = document.getElementById("paw-toggle");
   const dockBtn = document.getElementById("dock-toggle");
+  const NEWTAB_KEY = "ascii-koi-newtab";
+  const newTabBtn = document.getElementById("newtab-toggle");
+  let newTab = (() => { try { return localStorage.getItem(NEWTAB_KEY) === "1"; } catch (e) { return false; } })();
+  const syncNewTabUi = () => {
+    if (!newTabBtn) return;
+    newTabBtn.setAttribute("aria-pressed", String(newTab));
+    newTabBtn.title = newTab ? "Open links in new tab: on" : "Open links in new tab: off";
+  };
   const shortcutsEl = document.getElementById("shortcuts");
   let pawEnabled = (() => { try { return localStorage.getItem(PAW_KEY) !== "0"; } catch (e) { return true; } })();
   let dockOpen = (() => { try { return localStorage.getItem(DOCK_KEY) !== "0"; } catch (e) { return true; } })();
@@ -170,10 +185,18 @@
     try { localStorage.setItem(DOCK_KEY, dockOpen ? "1" : "0"); } catch (e) {  }
     syncDockUi();
   });
+  newTabBtn?.addEventListener("click", e => {
+    e.stopPropagation();
+    newTab = !newTab;
+    try { localStorage.setItem(NEWTAB_KEY, newTab ? "1" : "0"); } catch (e) {}
+    syncNewTabUi();
+    renderShortcuts();
+  });
   syncPawUi();
   syncDockUi();
+  syncNewTabUi();
 
-  const onUi = e => e.target.closest && e.target.closest(".ui, .shortcuts, .top-controls");
+  const onUi = e => e.target.closest && e.target.closest(".ui, .shortcuts, .top-controls, .search");
   let held = null, fedAt = 0;
   const feedAt = (x, y) => { const now = performance.now(); if (now - fedAt < 500) return; fedAt = now; pond.feed(x, y); };
   addEventListener("pointerdown", e => {
@@ -205,8 +228,8 @@
   };
   const writeShortcuts = v => {
     try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(v)); } catch (e) {  }
-    if (typeof chrome !== "undefined" && chrome.storage?.sync) {
-      try { chrome.storage.sync.set({ [CUSTOM_KEY]: v }); } catch (e) {  }
+    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.sync) {
+      try { const p = chrome.storage.sync.set({ [CUSTOM_KEY]: v }); p && p.catch && p.catch(() => {}); } catch (e) {}
     }
   };
   const faviconUrl = url => {
@@ -221,7 +244,7 @@
   const normalizeUrl = raw => {
     const s = raw.trim();
     if (!s) return "";
-    return /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(s) ? s : `https://${s}`;
+    return /^(https?|chrome|chrome-extension|edge|about|file):/i.test(s) ? s : /^[a-z][a-z\d+\-.]*:(?!\d+(\/|$))/i.test(s) ? "" : `https://${s}`;
   };
   const labelFor = (title, url) => {
     if (title && title.trim()) return title.trim();
@@ -275,39 +298,12 @@
         dragIdx = -1;
         writeShortcuts(next);
         renderShortcuts();
-  if (typeof chrome !== "undefined" && chrome.storage?.sync) {
-    chrome.storage.sync.get([CUSTOM_KEY], res => {
-      const synced = res?.[CUSTOM_KEY];
-      const local = readShortcuts();
-      if (Array.isArray(synced) && synced.length && !local.length) {
-        try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(synced)); } catch (e) {}
-        renderShortcuts();
-      } else if (local.length && (!Array.isArray(synced) || !synced.length)) {
-        try { chrome.storage.sync.set({ [CUSTOM_KEY]: local }); } catch (e) {}
-      }
-    });
-    chrome.storage.onChanged?.addListener((changes, area) => {
-      if (area !== "sync" || !changes[CUSTOM_KEY]) return;
-      const next = changes[CUSTOM_KEY].newValue;
-      if (!Array.isArray(next)) return;
-      try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(next)); } catch (e) {}
-      renderShortcuts();
-    });
-  }
-
-  let userPaused = false;
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      if (!pond.paused) pond.pause(true);
-    } else if (!userPaused) {
-      pond.pause(false);
-    }
-  });
       });
 
       const a = document.createElement("a");
       a.className = "shortcut";
       a.href = item.url;
+      if (newTab) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
       const name = labelFor(item.title, item.url);
       a.title = `${name}\n${item.url}`;
 
@@ -316,9 +312,13 @@
       const img = document.createElement("img");
       img.alt = "";
       img.src = faviconUrl(item.url);
-      img.addEventListener("error", () => {
+      const letterTile = () => {
         icon.textContent = name.charAt(0).toUpperCase() || "?";
-      });
+        let hsh = 0; for (const ch of name) hsh = (hsh * 31 + ch.charCodeAt(0)) >>> 0;
+        icon.style.background = `hsl(${hsh % 360} 38% 46% / 0.38)`;
+      };
+      img.addEventListener("error", letterTile);
+      img.addEventListener("load", () => { if (img.naturalWidth && img.naturalWidth <= 16) letterTile(); });
       icon.appendChild(img);
 
       const label = document.createElement("span");
@@ -341,34 +341,6 @@
         e.stopPropagation();
         formMode = { mode: "edit", idx };
         renderShortcuts();
-  if (typeof chrome !== "undefined" && chrome.storage?.sync) {
-    chrome.storage.sync.get([CUSTOM_KEY], res => {
-      const synced = res?.[CUSTOM_KEY];
-      const local = readShortcuts();
-      if (Array.isArray(synced) && synced.length && !local.length) {
-        try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(synced)); } catch (e) {}
-        renderShortcuts();
-      } else if (local.length && (!Array.isArray(synced) || !synced.length)) {
-        try { chrome.storage.sync.set({ [CUSTOM_KEY]: local }); } catch (e) {}
-      }
-    });
-    chrome.storage.onChanged?.addListener((changes, area) => {
-      if (area !== "sync" || !changes[CUSTOM_KEY]) return;
-      const next = changes[CUSTOM_KEY].newValue;
-      if (!Array.isArray(next)) return;
-      try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(next)); } catch (e) {}
-      renderShortcuts();
-    });
-  }
-
-  let userPaused = false;
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      if (!pond.paused) pond.pause(true);
-    } else if (!userPaused) {
-      pond.pause(false);
-    }
-  });
         shortcutsEl.querySelector(".shortcut-form input")?.focus();
       });
 
@@ -386,34 +358,6 @@
         writeShortcuts(next);
         if (formMode?.mode === "edit" && formMode.idx === idx) formMode = null;
         renderShortcuts();
-  if (typeof chrome !== "undefined" && chrome.storage?.sync) {
-    chrome.storage.sync.get([CUSTOM_KEY], res => {
-      const synced = res?.[CUSTOM_KEY];
-      const local = readShortcuts();
-      if (Array.isArray(synced) && synced.length && !local.length) {
-        try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(synced)); } catch (e) {}
-        renderShortcuts();
-      } else if (local.length && (!Array.isArray(synced) || !synced.length)) {
-        try { chrome.storage.sync.set({ [CUSTOM_KEY]: local }); } catch (e) {}
-      }
-    });
-    chrome.storage.onChanged?.addListener((changes, area) => {
-      if (area !== "sync" || !changes[CUSTOM_KEY]) return;
-      const next = changes[CUSTOM_KEY].newValue;
-      if (!Array.isArray(next)) return;
-      try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(next)); } catch (e) {}
-      renderShortcuts();
-    });
-  }
-
-  let userPaused = false;
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      if (!pond.paused) pond.pause(true);
-    } else if (!userPaused) {
-      pond.pause(false);
-    }
-  });
       });
 
       actions.append(edit, del);
@@ -429,34 +373,6 @@
     addBtn.addEventListener("click", () => {
       formMode = formMode?.mode === "add" ? null : { mode: "add" };
       renderShortcuts();
-  if (typeof chrome !== "undefined" && chrome.storage?.sync) {
-    chrome.storage.sync.get([CUSTOM_KEY], res => {
-      const synced = res?.[CUSTOM_KEY];
-      const local = readShortcuts();
-      if (Array.isArray(synced) && synced.length && !local.length) {
-        try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(synced)); } catch (e) {}
-        renderShortcuts();
-      } else if (local.length && (!Array.isArray(synced) || !synced.length)) {
-        try { chrome.storage.sync.set({ [CUSTOM_KEY]: local }); } catch (e) {}
-      }
-    });
-    chrome.storage.onChanged?.addListener((changes, area) => {
-      if (area !== "sync" || !changes[CUSTOM_KEY]) return;
-      const next = changes[CUSTOM_KEY].newValue;
-      if (!Array.isArray(next)) return;
-      try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(next)); } catch (e) {}
-      renderShortcuts();
-    });
-  }
-
-  let userPaused = false;
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      if (!pond.paused) pond.pause(true);
-    } else if (!userPaused) {
-      pond.pause(false);
-    }
-  });
       if (formMode) shortcutsEl.querySelector(".shortcut-form input")?.focus();
     });
     grid.appendChild(addBtn);
@@ -500,34 +416,6 @@
         writeShortcuts(next);
         formMode = null;
         renderShortcuts();
-  if (typeof chrome !== "undefined" && chrome.storage?.sync) {
-    chrome.storage.sync.get([CUSTOM_KEY], res => {
-      const synced = res?.[CUSTOM_KEY];
-      const local = readShortcuts();
-      if (Array.isArray(synced) && synced.length && !local.length) {
-        try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(synced)); } catch (e) {}
-        renderShortcuts();
-      } else if (local.length && (!Array.isArray(synced) || !synced.length)) {
-        try { chrome.storage.sync.set({ [CUSTOM_KEY]: local }); } catch (e) {}
-      }
-    });
-    chrome.storage.onChanged?.addListener((changes, area) => {
-      if (area !== "sync" || !changes[CUSTOM_KEY]) return;
-      const next = changes[CUSTOM_KEY].newValue;
-      if (!Array.isArray(next)) return;
-      try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(next)); } catch (e) {}
-      renderShortcuts();
-    });
-  }
-
-  let userPaused = false;
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      if (!pond.paused) pond.pause(true);
-    } else if (!userPaused) {
-      pond.pause(false);
-    }
-  });
       });
 
       form.append(nameIn, urlIn, saveBtn, cancelBtn);
@@ -536,18 +424,18 @@
   }
 
   renderShortcuts();
-  if (typeof chrome !== "undefined" && chrome.storage?.sync) {
+
+  const hasSync = typeof chrome !== "undefined" && chrome.storage && chrome.storage.sync;
+  const syncSet = v => { try { const p = chrome.storage.sync.set({ [CUSTOM_KEY]: v }); p && p.catch && p.catch(() => {}); } catch (e) {} };
+  if (hasSync) {
     chrome.storage.sync.get([CUSTOM_KEY], res => {
-      const synced = res?.[CUSTOM_KEY];
-      const local = readShortcuts();
+      const synced = res && res[CUSTOM_KEY], local = readShortcuts();
       if (Array.isArray(synced) && synced.length && !local.length) {
         try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(synced)); } catch (e) {}
         renderShortcuts();
-      } else if (local.length && (!Array.isArray(synced) || !synced.length)) {
-        try { chrome.storage.sync.set({ [CUSTOM_KEY]: local }); } catch (e) {}
-      }
+      } else if (local.length && (!Array.isArray(synced) || !synced.length)) syncSet(local);
     });
-    chrome.storage.onChanged?.addListener((changes, area) => {
+    chrome.storage.onChanged && chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "sync" || !changes[CUSTOM_KEY]) return;
       const next = changes[CUSTOM_KEY].newValue;
       if (!Array.isArray(next)) return;
@@ -556,14 +444,63 @@
     });
   }
 
+  shortcutsEl?.addEventListener("keydown", e => {
+    const cur = e.target.closest && e.target.closest(".shortcut-grid .shortcut");
+    if (!cur || e.ctrlKey || e.metaKey) return;
+    const items = [...shortcutsEl.querySelectorAll(".shortcut-grid .shortcut")], i = items.indexOf(cur);
+    const move = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (e.altKey && move && cur.classList.contains("shortcut") && !cur.classList.contains("shortcut-add")) {
+      const list = readShortcuts(), j = i + move;
+      if (j < 0 || j >= list.length) return;
+      e.preventDefault();
+      [list[i], list[j]] = [list[j], list[i]];
+      writeShortcuts(list); renderShortcuts();
+      shortcutsEl.querySelectorAll(".shortcut-grid .shortcut")[j]?.focus();
+      return;
+    }
+    if (e.altKey) return;
+    let to = -1;
+    if (move) to = (i + move + items.length) % items.length;
+    else if (e.key === "Home") to = 0;
+    else if (e.key === "End") to = items.length - 1;
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const r = cur.getBoundingClientRect(), dir = e.key === "ArrowDown" ? 1 : -1;
+      let best = Infinity;
+      items.forEach((it, j) => {
+        const b = it.getBoundingClientRect(), dy = (b.top - r.top) * dir;
+        if (dy < r.height * 0.5) return;
+        const score = dy * 4 + Math.abs(b.left - r.left);
+        if (score < best) { best = score; to = j; }
+      });
+    }
+    if (to >= 0) { e.preventDefault(); items[to].focus(); }
+  });
+
   let userPaused = false;
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      if (!pond.paused) pond.pause(true);
-    } else if (!userPaused) {
-      pond.pause(false);
-    }
+    if (document.hidden) { if (!pond.paused) pond.pause(true); }
+    else if (!userPaused) pond.pause(false);
   });
+
+  const searchForm = document.getElementById("search"), searchIn = document.getElementById("search-input");
+  const openUrl = url => { if (newTab) window.open(url, "_blank", "noopener"); else location.assign(url); };
+  const runSearch = raw => {
+    const s = raw.trim();
+    if (!s) return;
+    if (!/\s/.test(s)) {
+      if (/^localhost(:\d+)?([\/?#].*)?$/i.test(s)) return openUrl("http://" + s);
+      if (/^(https?|chrome|chrome-extension|edge|about|file):/i.test(s) || /^[\w-]+(\.[\w-]+)+(:\d+)?([\/?#].*)?$/.test(s)) {
+        const u = normalizeUrl(s);
+        if (u) return openUrl(u);
+      }
+    }
+    if (typeof chrome !== "undefined" && chrome.search && chrome.search.query) {
+      chrome.search.query({ text: s, disposition: newTab ? "NEW_TAB" : "CURRENT_TAB" });
+    } else openUrl("https://duckduckgo.com/?q=" + encodeURIComponent(s));
+  };
+  searchForm?.addEventListener("submit", e => { e.preventDefault(); runSearch(searchIn.value); searchIn.value = ""; });
+  searchIn?.addEventListener("keydown", e => { if (e.key === "Escape") { searchIn.value = ""; searchIn.blur(); } });
+
   addEventListener("keydown", e => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("input, textarea")) return;
     const n = "123".indexOf(e.key);
@@ -572,8 +509,39 @@
     else if (e.key === "q" || e.key === "Q") cycleLook("quality", ["auto", "low", "med", "high"], v => pond.setQuality(v));
     else if (e.key === "w" || e.key === "W") cycleLook("weather", ["auto", "none", "rain", "snow", "leaves"], v => pond.setWeather(v));
     else if (e.key === "n" || e.key === "N") cycleLook("sky", ["on", "off"], v => pond.setSky(v === "on"));
-    else if (e.key === " ") { e.preventDefault(); userPaused = pond.pause(); const ps = document.getElementById("pause-state"); if (ps) ps.textContent = userPaused ? "paused" : ""; }
+    else if (e.key === "/" && searchIn && !bare) { e.preventDefault(); searchIn.focus(); }
+    else if (e.key === "c" || e.key === "C") cycleLook("crisptext", ["on", "off"], () => buildWords());
+    else if (e.key === "m" || e.key === "M") cycleLook("lure", ["on", "off"], v => { if (v === "off") pond.lure(null); });
+    else if (e.key === "d" || e.key === "D") toggleDebug();
+    else if (e.key === " ") { e.preventDefault(); userPaused = pond.pause(); document.body.classList.toggle("paused", userPaused); }
   });
+
+  const ptr = { x: 0, y: 0, at: 0, inside: false, ui: false, type: "mouse" };
+  addEventListener("pointermove", e => { ptr.x = e.clientX; ptr.y = e.clientY; ptr.at = performance.now(); ptr.inside = true; ptr.type = e.pointerType; ptr.ui = !!onUi(e); });
+  addEventListener("pointerdown", () => { ptr.at = performance.now(); });
+  document.documentElement.addEventListener("mouseleave", () => { ptr.inside = false; });
+  setInterval(() => {
+    const still = performance.now() - ptr.at;
+    if (looks.lure !== "off" && !document.hidden && ptr.inside && ptr.type === "mouse" && !ptr.ui && still > 1200 && still < 25000) pond.lure(ptr.x, ptr.y);
+    else pond.lure(null);
+  }, 250);
+
+  const dbgEl = document.getElementById("debug");
+  let dbgTimer = 0;
+  function toggleDebug() {
+    if (!dbgEl) return;
+    dbgEl.hidden = !dbgEl.hidden;
+    clearInterval(dbgTimer);
+    if (dbgEl.hidden) return;
+    const upd = () => {
+      const s = pond.stats;
+      dbgEl.textContent = `fps ${s.fps.toFixed(0)}  draw ${s.drawFps.toFixed(0)}/s  render ${s.renderMs.toFixed(1)}ms\n` +
+        `quality ${s.quality} (${s.mode})  cell ${s.cell}  grid ${s.grid}\n` +
+        `fish ${s.fish}  scale ${s.K}  ${s.size} @${(+s.dpr).toFixed(2)}x\n` +
+        `crisp ${looks.crisptext}  curiosity ${looks.lure}  idle ${q.get("fps") === "60" ? "60" : "30"}fps`;
+    };
+    upd(); dbgTimer = setInterval(upd, 250);
+  }
 
   let idle = 0;
   const wake = () => { ui.classList.remove("idle"); clearTimeout(idle); idle = setTimeout(() => ui.classList.add("idle"), 3500); };
@@ -593,15 +561,14 @@
     looks[key] = list[(list.indexOf(looks[key]) + 1) % list.length];
     apply(looks[key]); saveLooks();
     if (!koiCountEl) return;
-    koiCountEl.textContent = `${{ quality: "quality", style: "style", weather: "weather", sky: "time of day" }[key]}: ${looks[key]}`;
+    koiCountEl.textContent = `${{ quality: "quality", style: "style", weather: "weather", sky: "time of day", crisptext: "crisp text", lure: "koi curiosity" }[key]}: ${looks[key]}`;
     clearTimeout(flashTimer); flashTimer = setTimeout(updateKoiCount, 2400);
   }
 
   let resizeTimer = 0;
   addEventListener("resize", () => {
-    pond.size(innerWidth, innerHeight);
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { buildWords(); updateKoiCount(); }, 120);
+    resizeTimer = setTimeout(() => { pond.size(innerWidth, innerHeight); buildWords(); updateKoiCount(); }, 90);
   });
 
   pond.start();

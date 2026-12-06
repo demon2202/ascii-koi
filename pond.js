@@ -309,8 +309,8 @@
     const rr = (a, b) => a + (b - a) * rnd();
 
     function padPos(p) {
-      const k = K, shake = p.bob * Math.sin(t * 28 + p.phase) * 2.6 * k;
-      return { x: p.nx * vw + shake, y: p.ny * vh + shake * 0.6, R: p.rad * k * (1 + 0.045 * p.bob), rot: p.notch };
+      const k = K;
+      return { x: p.nx * vw, y: p.ny * vh, R: p.rad * k, rot: p.notch };
     }
 
     function makePads() {
@@ -390,7 +390,9 @@
           depth, phase: Math.random() * 6.28,
           beat: 0.5, turn: 0, flee: 0, fleeA: 0, seekX: 0, seekY: 0, seekFrom: 0, seekUntil: 0,
 
-          appetite: h2(seed, 5), fullUntil: 0, rise: 0, kick: 0, meal: null
+          appetite: h2(seed, 5), fullUntil: 0, rise: 0, kick: 0, meal: null,
+          follow: -1, followUntil: 0,
+          nextGulp: 6 + Math.random() * 18, gulpUntil: 0, gulpAt: 0
         };
       });
     }
@@ -398,7 +400,8 @@
     function size(w, h) {
       dpr = opts.dpr ? opts.dpr() : Math.min(4, global.devicePixelRatio || 1);
       vw = w; vh = h;
-      cw = clamp(Math.round(vw / 150 * Qn().cell), 7, 12); ch = cw + 3; K = 1.85 * clamp(vw / 1000, 0.62, 1);
+      const scale = vw <= 1000 ? clamp(vw / 1000, 0.62, 1) : clamp(1 + (vw - 1000) / 2000, 1, 1.9);
+      cw = clamp(Math.round(vw / 150 * Qn().cell), 7, 10); ch = cw + 3; K = 1.85 * scale;
       canvas.width = Math.round(vw * dpr); canvas.height = Math.round(vh * dpr);
       cols = Math.ceil(vw / cw); rows = Math.ceil(vh / ch);
       const n = cols * rows;
@@ -448,6 +451,20 @@
       const menu = food.filter(p => p.eaten < 0 && t > p.land - 0.25 && t - p.land < FLOAT);
       for (const p of menu) p.claim = 0;
       const n = count();
+      if (lurePos && !menu.length) {
+        const keep = lureFish && fish.indexOf(lureFish) < n && lureFish.seen > 0.5 && lureFish.species !== "turtle" && lureFish.flee <= 0.05 && !lureFish.meal
+          && Math.hypot(lurePos.x - headX(lureFish), lurePos.y - headY(lureFish)) < 480 * k;
+        if (!keep) {
+          lureFish = null;
+          let bd = 440 * k;
+          for (let j = 0; j < n; j++) {
+            const o = fish[j];
+            if (o.seen <= 0.5 || o.species === "turtle" || o.flee > 0.05 || o.meal) continue;
+            const d = Math.hypot(lurePos.x - headX(o), lurePos.y - headY(o));
+            if (d < bd) { bd = d; lureFish = o; }
+          }
+        }
+      } else lureFish = null;
       fish.forEach((f, i) => {
 
         const want = i < n ? 1 : 0;
@@ -478,16 +495,53 @@
         const tilt = Math.atan2(Math.sin(f.a - base), Math.cos(f.a - base));
         if (Math.abs(tilt) > maxTilt) turn -= Math.sign(tilt) * 1.4;
 
-        if (lastBox && i < n) {
-          const b = lastBox, bm = 42 * k;
-          const ax = hx + Math.cos(f.a) * 48 * k, ay = hy + Math.sin(f.a) * 48 * k;
-          const inNow = hx > b.left - bm && hx < b.right + bm && hy > b.top - bm && hy < b.bottom + bm;
-          const inAhead = ax > b.left - bm && ax < b.right + bm && ay > b.top - bm && ay < b.bottom + bm;
-          if (inNow || inAhead) {
-            const cy = (b.top + b.bottom) * 0.5;
-            const aim = hy < cy ? (right ? -0.82 : Math.PI + 0.82) : (right ? 0.82 : Math.PI - 0.82);
-            const diff = Math.atan2(Math.sin(aim - f.a), Math.cos(aim - f.a));
-            turn += clamp(diff * (inNow ? 2.6 : 1.7), -2.4, 2.4);
+        if (lastBoxes.length && i < n) {
+          const bm = 42 * k, ax = hx + Math.cos(f.a) * 48 * k, ay = hy + Math.sin(f.a) * 48 * k;
+          for (let bi = 0; bi < lastBoxes.length; bi++) {
+            const b = lastBoxes[bi];
+            const inNow = hx > b.left - bm && hx < b.right + bm && hy > b.top - bm && hy < b.bottom + bm;
+            const inAhead = ax > b.left - bm && ax < b.right + bm && ay > b.top - bm && ay < b.bottom + bm;
+            if (inNow || inAhead) {
+              const cy = (b.top + b.bottom) * 0.5;
+              const aim = hy < cy ? (right ? -0.82 : Math.PI + 0.82) : (right ? 0.82 : Math.PI - 0.82);
+              const diff = Math.atan2(Math.sin(aim - f.a), Math.cos(aim - f.a));
+              turn += clamp(diff * (inNow ? 2.6 : 1.7), -2.4, 2.4);
+            }
+          }
+        }
+        if (i < n && f.species !== "turtle" && f.flee <= 0.02 && !(t > f.seekFrom && t < f.seekUntil)) {
+          if (t > f.followUntil) {
+            f.follow = -1;
+            if (h2(f.seed, Math.floor(t * 2)) < 0.38) {
+              let best = -1, bd = sepR * 3.5;
+              for (let j = 0; j < n; j++) {
+                if (j === i) continue;
+                const o = fish[j];
+                if (o.seen <= 0.5 || o.species === "turtle" || o.flee > 0.2) continue;
+                let dx = headX(o) - hx, dy = headY(o) - hy;
+                if (dx > zw * 0.5) dx -= zw; else if (dx < -zw * 0.5) dx += zw;
+                const d = Math.hypot(dx, dy);
+                if (d > sepR * 1.1 && d < bd && Math.cos(o.a - f.a) > 0.15) { bd = d; best = j; }
+              }
+              f.follow = best;
+            }
+            f.followUntil = t + (f.follow >= 0 ? 4.5 + h2(f.seed + 1, Math.round(t)) * 5.5 : 3 + h2(f.seed + 3, Math.round(t)) * 4);
+          }
+          if (f.follow >= 0) {
+            const leader = fish[f.follow];
+            if (!leader || leader.seen <= 0.5 || leader.flee > 0.2) f.follow = -1;
+            else {
+              let dx = headX(leader) - hx, dy = headY(leader) - hy;
+              if (dx > zw * 0.5) dx -= zw; else if (dx < -zw * 0.5) dx += zw;
+              const d = Math.hypot(dx, dy);
+              if (d > sepR * 4.8) f.follow = -1;
+              else if (d > sepR * 1.05) {
+                const tx = dx - Math.cos(leader.a) * sepR * 0.6, ty = dy - Math.sin(leader.a) * sepR * 0.6;
+                const dPos = Math.atan2(Math.sin(Math.atan2(ty, tx) - f.a), Math.cos(Math.atan2(ty, tx) - f.a));
+                const dAlign = Math.atan2(Math.sin(leader.a - f.a), Math.cos(leader.a - f.a));
+                turn += clamp(dPos * 0.55 + dAlign * 0.35, -0.65, 0.65);
+              }
+            }
           }
         }
         f.turn = lerp(f.turn, turn, Math.min(1, dt * 2));
@@ -513,12 +567,39 @@
             f.turn = lerp(f.turn, clamp(d * 2.6, -2.4, 2.4), Math.min(1, dt * 3));
             hurry = 1.4;
           }
+        } else if (f === lureFish && lurePos) {
+          const dist = Math.hypot(lurePos.x - hx, lurePos.y - hy);
+          if (dist > 28 * k) {
+            const d = Math.atan2(Math.sin(Math.atan2(lurePos.y - hy, lurePos.x - hx) - f.a), Math.cos(Math.atan2(lurePos.y - hy, lurePos.x - hx) - f.a));
+            f.turn = lerp(f.turn, clamp(d * 1.4, -1.3, 1.3), Math.min(1, dt * 1.8));
+            hurry = lerp(0.82, 1.05, clamp(dist / (220 * k), 0, 1));
+          }
+          if (dist < 70 * k) f.rise = Math.min(0.65, f.rise + dt * 0.35);
         }
-        if (!f.meal) f.rise = Math.max(0, f.rise - dt * 0.3);
+        if (f.seen > 0.8 && f.flee <= 0.02 && !f.meal) {
+          if (t >= f.nextGulp) {
+            if (f.nx > 0.06 && f.nx < 0.94 && f.ny > 0.1 && f.ny < 0.9 && (!lastBoxes.length || dimAt(hx, hy) > 0.8)) {
+              f.gulpUntil = t + 1.5;
+              f.gulpAt = t + 0.65;
+            }
+            f.nextGulp = t + 11 + h2(f.seed, Math.round(t * 7)) * 20;
+          }
+          if (f.gulpUntil > t) {
+            f.rise = Math.min(0.95, f.rise + dt * 1.2);
+            if (f.gulpAt > 0 && t >= f.gulpAt) {
+              f.gulpAt = 0;
+              rings.push({ x: hx, y: hy, born: t, k: K * 0.55, small: true });
+              bubbles.push({ x: hx + (h2(f.seed, Math.round(t * 10)) - 0.5) * 6 * K, y: hy + (h2(f.seed + 1, Math.round(t * 10)) - 0.5) * 6 * K, born: t });
+              stamp(hx, hy, 1, 0.35);
+            }
+          } else if (f !== lureFish) f.rise = Math.max(0, f.rise - dt * 0.3);
+        } else if (!f.meal) f.rise = Math.max(0, f.rise - dt * 0.3);
         hurry *= 1 + 0.9 * f.kick;
         f.kick *= Math.exp(-3.5 * dt);
         f.a += f.turn * dt;
-        const speed = f.cruise * (0.65 + 0.7 * f.beat) * hurry;
+        const turnMag = clamp((Math.abs(f.turn) - 0.35) / 1.8, 0, 1);
+        const turnSlow = 1 - 0.42 * turnMag * (f.flee > 0.2 ? 0.35 : 1);
+        const speed = f.cruise * (0.65 + 0.7 * f.beat) * hurry * turnSlow;
         const dx = Math.cos(f.a) * speed * dt, dy = Math.sin(f.a) * speed * dt;
         f.nx += dx * k / zw;
         f.ny += dy * k / zh;
@@ -535,7 +616,7 @@
           nd[j * 2] = px + vx * f.seg; nd[j * 2 + 1] = py + vy * f.seg;
           bx = vx; by = vy;
         }
-        f.phase += dt * (2.6 + 5 * f.beat) * (1 + 0.6 * f.kick);
+        f.phase += dt * (2.6 + 5 * f.beat) * (1 + 0.6 * f.kick + 0.65 * turnMag);
         const m = (f.L0 * k * 1.45) / zw;
         if (f.nx > 1 + m) f.nx = -m;
         if (f.nx < -m) f.nx = 1 + m;
@@ -615,9 +696,28 @@
     const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
     const EAR = [214, 66, 54];
 
+    function dimAt(x, y) {
+      if (!lastBoxes.length) return 1;
+      let m = 1;
+      const edge = 28 * K;
+      for (let j = 0; j < lastBoxes.length; j++) {
+        const b = lastBoxes[j];
+        const dx = Math.max(b.left - x, 0, x - b.right);
+        const dy = Math.max(b.top - y, 0, y - b.bottom);
+        if (dx >= edge || dy >= edge) continue;
+        const d = Math.hypot(dx, dy);
+        if (d < edge) {
+          const k = 0.1 + 0.9 * sstep(0, edge, d);
+          if (k < m) m = k;
+        }
+      }
+      return m;
+    }
+
     function rasterize(f) {
       const k = K, sp = f.sp || SPECIES.koi, hx = headX(f), hy = headY(f), L = f.L0 * k;
-      const swim = 0.25 + 0.9 * f.beat;
+      const turnSwim = 1 + 0.45 * clamp((Math.abs(f.turn) - 0.35) / 1.8, 0, 1);
+      const swim = (0.25 + 0.9 * f.beat) * turnSwim;
       for (let n = 0; n < N; n++) {
         const s = n / (N - 1), a = Math.max(0, n - 1), b = Math.min(N - 1, n + 1);
         let tx = f.nodes[a * 2] - f.nodes[b * 2], ty = f.nodes[a * 2 + 1] - f.nodes[b * 2 + 1];
@@ -644,6 +744,8 @@
       const Kc = P.koi[f.colour], alphaBase = (P.dark ? 0.9 : 0.96) * (0.68 + 0.32 * depth) * f.seen;
       const sdc = 1 + Math.round(depth * 2), sdr = 1 + Math.round(depth);
       const lx = -0.6, ly = -0.8, pure = glyphMode(), dither = Qn().dither && !pure || (pure && Qn().dither);
+      const dimEdge = 28 * k, bx0 = c0 * cw - dimEdge, bx1 = (c1 + 1) * cw + dimEdge, by0 = r0 * ch - dimEdge, by1 = (r1 + 1) * ch + dimEdge;
+      const needDim = lastBoxes.some(b => b.left < bx1 && b.right > bx0 && b.top < by1 && b.bottom > by0);
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
           const x = c * cw, y = r * ch;
@@ -660,6 +762,7 @@
             hits++;
           }
           if (!hits) continue;
+          const dm = needDim ? dimAt(x + cw * 0.5, y + ch * 0.5) : 1;
           const cover = hits / 5, i = r * cols + c;
           const side = v >= 0 ? 1 : -1;
           let tile = null, tA = 0, g = " ", gC = null, gA = 0;
@@ -688,7 +791,7 @@
             tile = mul(base, rim ? lit * rimMul : lit);
             tA = (cover >= 0.4 ? 0.94 : cover * 1.8) * alphaBase;
 
-            if (kind !== 3) { tintRGB[i] = pack(tile); tintA[i] = tA * (sk === 1 ? 1 : sk === 2 ? (P.dark ? 0.4 : 0.6) : (P.dark ? 0.7 : 0.25)) * (1 + 0.6 * gl); }
+            if (kind !== 3) { tintRGB[i] = pack(tile); tintA[i] = tA * dm * (sk === 1 ? 1 : sk === 2 ? (P.dark ? 0.4 : 0.6) : (P.dark ? 0.7 : 0.25)) * (1 + 0.6 * gl); }
             let ramp = null;
             if (kind === 3) { g = "o"; gC = Kc.white; gA = 0.95 * alphaBase; }
             else if (rim) {
@@ -718,7 +821,7 @@
             }
             if (cover >= 0.6 && !pure) {
               const si = (r + sdr) * cols + (c + sdc);
-              if (r + sdr < rows && c + sdc < cols) shade[si] = Math.max(shade[si], (P.dark ? 0.55 : 0.07) * (0.5 + 0.5 * depth) * f.seen);
+              if (r + sdr < rows && c + sdc < cols) shade[si] = Math.max(shade[si], (P.dark ? 0.55 : 0.07) * (0.5 + 0.5 * depth) * f.seen * dm);
             }
 
             if (pure) {
@@ -732,6 +835,7 @@
               gA = (rim ? 0.95 : 0.98) * alphaBase * (cover >= 0.4 ? 1 : cover * 1.8);
             }
           }
+          if (dm < 1) { tA *= dm; gA *= dm; }
           if (!tileA[i] && !glyphA[i]) touched.push(i);
           if (tile) { tileRGB[i] = pack(tile); tileA[i] = tA; }
           if (gC) { glyphRGB[i] = pack(gC); glyphA[i] = gA; glyphCode[i] = g.charCodeAt(0); }
@@ -1081,7 +1185,7 @@
       const pure = glyphMode(), div = pure ? 2 : 3, fw = cw / div, fh = ch / div, snap = v => Math.round(v * dpr) / dpr, PI2 = Math.PI * 2;
       const open = p.open, sc = (a, o) => lerp(a, 1, o);
       const oO = sstep(0, 0.7, open), oM = sstep(0.1, 0.85, open), oI = sstep(0.25, 1, open), podOpen = sstep(0.55, 0.9, open);
-      const RR = R * (1 + 0.018 * Math.sin(t * 0.9 + rot * 3)), maxR = RR * (0.4 + 0.42 * oO);
+      const RR = R, maxR = RR * (0.4 + 0.42 * oO);
       const i0 = Math.max(0, Math.floor((cxl - maxR) / fw) - 1), i1 = Math.min(Math.ceil(nc * cw / fw) - 1, Math.floor((cxl + maxR) / fw) + 1);
       const j0 = Math.max(0, Math.floor((cyl - maxR) / fh) - 1), j1 = Math.min(Math.ceil(nr * ch / fh) - 1, Math.floor((cyl + maxR) / fh) + 1);
       const white = p.variant === 1, dark = P.dark;
@@ -1283,7 +1387,7 @@
 
     const drift = [], flakes = [], fry = [], flies = [];
     let dragon = null, frog = null, duck = null, tufts = [], stones = [], lifeClock = 0, nextDrift = 3, fryGoal = null, rainAcc = 0, snowAcc = 0, decorSeed = 4242;
-    let weatherNow = "none", lastBox = null;
+    let weatherNow = "none", lastBox = null, lastBoxes = [], lurePos = null, lureFish = null;
 
     const weatherKind = () => {
       if (weatherMode !== "auto") return weatherMode;
@@ -1732,8 +1836,8 @@
       if (nx < m || nx > 1 - m || ny < m || ny > 1 - m) {
         let da = Math.atan2(vh / 2 - d.y, vw / 2 - d.x) - d.a; da = Math.atan2(Math.sin(da), Math.cos(da)); steer = da * 1.6;
       }
-      if (lastBox) {
-        const b = lastBox, m2 = 70 * K, dx = Math.max(b.left - m2 - d.x, 0, d.x - b.right - m2), dy = Math.max(b.top - m2 - d.y, 0, d.y - b.bottom - m2);
+      for (let j = 0; j < lastBoxes.length; j++) {
+        const b = lastBoxes[j], m2 = 70 * K, dx = Math.max(b.left - m2 - d.x, 0, d.x - b.right - m2), dy = Math.max(b.top - m2 - d.y, 0, d.y - b.bottom - m2);
         if (dx === 0 && dy === 0) { let da = Math.atan2(d.y - (b.top + b.bottom) / 2, d.x - (b.left + b.right) / 2) - d.a; da = Math.atan2(Math.sin(da), Math.cos(da)); steer = da * 2.2; }
       }
       d.a += steer * dt; d.x += Math.cos(d.a) * sp * dt; d.y += Math.sin(d.a) * sp * dt;
@@ -1831,7 +1935,9 @@
       for (const i of touched) { tileA[i] = 0; glyphA[i] = 0; tintA[i] = 0; }
       touched.length = 0;
       shade.fill(0);
-      lastBox = opts.dim ? opts.dim() : null;
+      const rawDim = opts.dim ? opts.dim() : null;
+      lastBoxes = Array.isArray(rawDim) ? rawDim : rawDim ? [rawDim] : [];
+      lastBox = lastBoxes[0] || null;
       const order = fish.filter(f => f.seen > 0).sort((a, b) => a.depth - b.depth);
       updateCaus();
       fid++;
@@ -1952,22 +2058,30 @@
         if (fastMs > 12000) { upAt = sec; setLevel(qLevel + 1); }
       } else fastMs = 0;
     }
-    let skyClock = 0;
+    let skyClock = 0, fpsEma = 60, drawFpsEma = 30, renderMsEma = 2;
+    const idleMs = opts.idleMs ?? 0;
     function frame(now) {
       if (!running) return;
       requestAnimationFrame(frame);
       const raw = now - last, dt = Math.min(0.05, raw / 1000 || 0);
       last = now;
+      if (raw > 0 && raw < 250) fpsEma = fpsEma * 0.92 + (1000 / raw) * 0.08;
       const moving = !paused && !reduce;
       if (moving && dt > 0) { advance(dt); adapt(raw, now); }
 
       skyClock += dt;
       if (skyClock > 30) { skyClock = 0; if (skyOn) { colors(); dirty = true; } }
       if (!moving && !dirty) return;
-      if (now - drawn < Qn().ms - 1 && !dirty) return;
+      const active = paws.length > 0 || food.length > 0 || fish.some(f => f.flee > 0.05 || f.kick > 0.05 || f.meal);
+      const targetMs = Math.max(Qn().ms, active ? 0 : idleMs);
+      if (now - drawn < targetMs - 1 && !dirty) return;
+      const drawGap = now - drawn;
+      if (drawGap > 0 && drawGap < 500) drawFpsEma = drawFpsEma * 0.9 + (1000 / drawGap) * 0.1;
       dirty = false;
       drawn = now;
+      const t0 = performance.now();
       render();
+      renderMsEma = renderMsEma * 0.9 + (performance.now() - t0) * 0.1;
     }
 
     return {
@@ -1985,6 +2099,7 @@
       at(at, fn) { plan.push({ at, fn }); plan.sort((a, b) => a.at - b.at); return this; },
       paw: (x, y) => poke(x, y),
       feed: (x, y) => feed(x, y),
+      lure(x, y) { lurePos = x == null || y == null ? null : { x, y }; },
       pause(v) { paused = v === undefined ? !paused : !!v; dirty = true; return paused; },
       get paused() { return paused; },
       get count() { return count(); },
@@ -2003,6 +2118,13 @@
       get fish() { return fish; },
       get life() { return { dragon, frog, duck, fry, drift: drift.length, flies: flies.length, weather: weatherNow, quality: Qn().name, pads: pads.map(p => ({ open: +p.open.toFixed(2), lotus: p.lotus, variant: p.variant })) }; },
       get food() { return food; },
+      get stats() {
+        return {
+          fps: fpsEma, drawFps: drawFpsEma, renderMs: renderMsEma,
+          quality: Qn().name, mode: qMode, cell: `${cw}x${ch}`, grid: `${cols}x${rows}`,
+          fish: count(), K: K.toFixed(2), size: `${vw}x${vh}`, dpr
+        };
+      },
       render() { render(); },
 
       tint(x, y) {
@@ -2020,7 +2142,8 @@
     const ctx = canvas.getContext("2d");
     const NOISE = "/\\|=+*%#@", EDGE = " |/-\\";
     let cols = 0, rows = 0, cw = 6, ch = 8, cov = null, born = null, edge = null, ex = null, ey = null;
-    let tone = 1, glowK = 0, ready = false, dpr = 1, glow = null, gctx = null, gimg = null;
+    let tone = 1, glowK = 0, ready = false, dpr = 1, glow = null, gctx = null, gimg = null, theme = null;
+    const refresh = () => { theme = null; };
 
     const Q = { g: [], x: [], y: [], a: [], f: [] };
     async function build(now) {
@@ -2105,19 +2228,28 @@
         glow.style.width = cols * cw + "px"; glow.style.height = rows * ch + "px";
       }
       ready = true;
+      theme = null;
     }
     function draw(now) {
       if (!ready) return;
-      const cs = getComputedStyle(canvas);
-      const from = rgb(cs.getPropertyValue("--title-from")), to = rgb(cs.getPropertyValue("--title-to")), water = cs.getPropertyValue("--pond").trim();
-      const gv = parseFloat(cs.getPropertyValue("--title-glow")), gk = glowK * (isNaN(gv) ? 1 : gv);
+      if (!theme) {
+        const cs = getComputedStyle(canvas);
+        const gv = parseFloat(cs.getPropertyValue("--title-glow"));
+        theme = {
+          from: rgb(cs.getPropertyValue("--title-from")),
+          to: rgb(cs.getPropertyValue("--title-to")),
+          water: cs.getPropertyValue("--pond").trim(),
+          gk: glowK * (isNaN(gv) ? 1 : gv)
+        };
+      }
+      const { from, to, water, gk } = theme;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, cols * cw, rows * ch);
       if (glow) { glow.style.left = canvas.offsetLeft + "px"; glow.style.top = canvas.offsetTop + "px"; gimg.data.fill(0); }
       ctx.font = `700 ${(ch * (edge ? 0.95 : 1.1)).toFixed(1)}px ${MONO}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const snap = v => Math.round(v * dpr) / dpr, gap = cw <= 5 ? 0.4 : Math.max(0.75, cw * 0.14), G = gimg ? gimg.data : null, tick = Math.floor(now * 24);
+      const snap = v => Math.round(v * dpr) / dpr, gap = cw <= 5 ? 0.25 : Math.max(0.35, cw * 0.06), G = gimg ? gimg.data : null, tick = Math.floor(now * 24);
       const lightMode = from[0] + from[1] + from[2] < 380;
 
       const inkFill = lightMode ? css(pack(from)) : null;
@@ -2178,7 +2310,7 @@
       ctx.globalAlpha = 1;
       if (glow) gctx.putImageData(gimg, 0, 0);
     }
-    return { build, draw, get glow() { return glow; }, get size() { return { w: cols * cw, h: rows * ch }; } };
+    return { build, draw, refresh, get glow() { return glow; }, get size() { return { w: cols * cw, h: rows * ch }; } };
   }
 
   global.AsciiKoi = { createPond, AsciiMark, seeded };
