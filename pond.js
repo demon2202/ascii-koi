@@ -343,14 +343,7 @@
       for (let i = 0; i < pads.length; i++) {
         const p = pads[i];
 
-        if (p.lotus) {
-
-          const was = p.open;
-          p.open = clamp(p.open + clamp(1 - p.open, -dt * 0.18, dt * 0.18), 0, 1);
-          p.nextPetal -= dt;
-          if (p.open > 0.8 && p.nextPetal <= 0) { p.nextPetal = 7 + rnd() * 12; shedPetal(p); }
-          if (was > 0.85 && p.open <= 0.85 && p.open < was) { shedPetal(p); shedPetal(p); }
-        }
+        if (p.lotus) p.open = 1; // always fully bloomed, no petal shedding
 
         const pp = padPos(p);
         let near = 0;
@@ -1392,7 +1385,7 @@
     const weatherKind = () => {
       if (weatherMode !== "auto") return weatherMode;
       const m = opts.month ? opts.month() : new Date().getMonth();
-      return m >= 9 && m <= 10 ? "leaves" : m >= 6 && m <= 8 ? "rain" : "none";
+      return m >= 9 && m <= 10 ? "leaves" : m >= 6 && m <= 8 ? "rain" : m === 11 || m <= 1 ? "snow" : m === 2 || m === 3 ? "blossom" : "none";
     };
     const snapC = x => Math.floor(x / cw) * cw + cw / 2, snapR = y => Math.floor(y / ch) * ch + ch / 2;
 
@@ -1410,7 +1403,7 @@
 
     const LEAF_AUTUMN = [[214, 130, 52], [222, 172, 58], [176, 92, 44], [158, 124, 52]];
     function spawnDrift(type, x, y, life, vx, vy) {
-      const col = type === "petal" ? mixC(P.lotusInner, [255, 255, 255], 0.25)
+      const col = type === "blossom" ? (P.dark ? [255, 186, 204] : [226, 118, 150]) : type === "petal" ? mixC(P.lotusInner, [255, 255, 255], 0.25)
         : weatherNow === "leaves" ? LEAF_AUTUMN[(rnd() * LEAF_AUTUMN.length) | 0] : mixC(P.pad, [190, 214, 130], 0.35);
       drift.push({ type, x, y, vx: vx || 0, vy: vy || 0, age: 0, life: life || rr(50, 90), rot: rnd() * 6.28, spin: rr(-1.4, 1.4), col: pack(col) });
     }
@@ -1433,9 +1426,10 @@
       if (!fry.length) return;
       if (!fryGoal || t > fryGoal.until) fryGoal = { x: rr(0.1, 0.9) * vw, y: rr(0.12, 0.88) * vh, until: t + rr(6, 12) };
       let mx = 0, my = 0;
-      for (const f of fry) { mx += f.x; my += f.y; }
+      for (const f of fry) { if (f.gone > t) continue; mx += f.x; my += f.y; }
       mx /= fry.length; my /= fry.length;
       for (const f of fry) {
+        if (f.gone) { if (t < f.gone) continue; f.gone = 0; f.x = rr(0.1, 0.9) * vw; f.y = 4; f.vx = f.vy = 0; }
         let ax = (fryGoal.x - f.x) * 0.02 + (mx - f.x) * 0.5, ay = (fryGoal.y - f.y) * 0.02 + (my - f.y) * 0.5;
         ax += Math.sin(t * 2.3 + f.ph) * 14 * K; ay += Math.cos(t * 1.9 + f.ph * 1.3) * 14 * K;
         for (const o of fry) { if (o === f) continue; const dx = f.x - o.x, dy = f.y - o.y, d = Math.hypot(dx, dy) || 1; if (d < 16 * K) { ax += dx / d * 60 * K; ay += dy / d * 60 * K; } }
@@ -1455,6 +1449,7 @@
     function drawFry() {
       const col = pack(P.dark ? [208, 222, 230] : [74, 92, 104]);
       for (const f of fry) {
+        if (f.gone > t) continue;
         const sp = Math.hypot(f.vx, f.vy) || 1, ux = f.vx / sp, uy = f.vy / sp;
 
         const head = Math.abs(ux) > Math.abs(uy) * 1.3 ? (ux > 0 ? 62 : 60) : (uy > 0 ? 118 : 94);
@@ -1598,6 +1593,7 @@
         while (snowAcc >= 1 && flakes.length < 160) { snowAcc -= 1; flakes.push({ type: "snow", x: rnd() * vw, y: rnd() * vh, u: 0, ttl: rr(1.4, 3.2), big: rnd() }); }
         snowAcc = Math.min(snowAcc, 1);
       } else if (wk === "leaves" && drift.length < 30 && rnd() < dt * 1.4) spawnEdge("leaf");
+      else if (wk === "blossom" && drift.length < (qn.fx > 1 ? 45 : qn.fx ? 28 : 12) && rnd() < dt * 3) spawnDrift("blossom", rr(0, vw), -10, rr(55, 85), rr(-2, 8) * K, rr(5, 9) * K);
       for (let i = flakes.length - 1; i >= 0; i--) {
         const f = flakes[i]; f.u += dt / f.ttl;
         if (f.type === "snow") { f.x += 7 * K * dt; f.y += 3 * K * dt; }
@@ -1615,6 +1611,276 @@
       }
     }
 
+    // ---------- extra life: heron, ducklings, striders, koi leap, lanterns ----------
+    let heron = null, ducklings = [], striders = [], stridHome = null, leap = null, lanterns = [], nextLeap = 22, nextLantern = 4;
+    const inBoxes = (x, y, m) => lastBoxes.some(b => x > b.left - m && x < b.right + m && y > b.top - m && y < b.bottom + m);
+    const dayNight = (d, l) => pack(P.dark ? d : l);
+    const spray = (x, y, n, far) => { for (let j = 0; j < n; j++) { const a = rnd() * 6.28, d = rr(0.4, 1) * far * K; drops.push({ x0: x, y0: y, x1: x + Math.cos(a) * d, y1: y + Math.sin(a) * d * 0.8, born: t + j * 0.02, dur: rr(0.3, 0.5), k: K }); } };
+
+    // water striders: tiny surface skaters that dart around and leave ripples
+    function stepStriders(dt) {
+      const want = Qn().fx > 1 ? 5 : Qn().fx ? 3 : 0;
+      if (striders.length !== want) {
+        striders.length = 0; stridHome = null;
+        const hx = rr(0.15, 0.85) * vw, hy = rr(0.15, 0.85) * vh;
+        for (let i = 0; i < want; i++) striders.push({ x: hx + rr(-50, 50) * K, y: hy + rr(-40, 40) * K, vx: 0, vy: 0, rest: rr(0.2, 2), ring: 0 });
+      }
+      if (!striders.length) return;
+      if (!stridHome || t > stridHome.until) stridHome = { x: rr(0.12, 0.88) * vw, y: rr(0.12, 0.88) * vh, until: t + rr(25, 45) };
+      for (const s of striders) {
+        s.rest -= dt;
+        if (s.rest <= 0) {
+          const hd = Math.hypot(stridHome.x - s.x, stridHome.y - s.y);
+          const a = hd > 90 * K ? Math.atan2(stridHome.y - s.y, stridHome.x - s.x) + rr(-1.2, 1.2) : rnd() * 6.28, sp = rr(26, 44) * K;
+          s.vx = Math.cos(a) * sp; s.vy = Math.sin(a) * sp; s.rest = rr(0.7, 2.4);
+          rings.push({ x: s.x, y: s.y, born: t, k: K * 0.4, small: true, tiny: true });
+        }
+        const dec = Math.exp(-3.2 * dt); s.vx *= dec; s.vy *= dec;
+        s.x += s.vx * dt; s.y += s.vy * dt;
+        if (inBoxes(s.x, s.y, 8 * K) || s.x < 6 || s.x > vw - 6 || s.y < 6 || s.y > vh - 6) { s.x -= s.vx * dt * 2; s.y -= s.vy * dt * 2; s.vx *= -1; s.vy *= -1; }
+        s.ring -= dt;
+        if (s.ring <= 0 && Math.hypot(s.vx, s.vy) > 8 * K) { s.ring = 0.28; rings.push({ x: s.x, y: s.y, born: t, k: K * 0.3, small: true, tiny: true }); }
+      }
+    }
+    function drawStriders() {
+      const c = dayNight([226, 232, 214], [58, 70, 58]);
+      for (const s of striders) { put(46, c, s.x + cw * 0.5, s.y + ch * 0.45, 0.22); put(120, c, s.x, s.y, 0.9); }
+    }
+
+    // ducklings: a little line following the duck
+    function ducklingParts() {
+      const b = [250, 204, 72], h = [255, 226, 112], w = [226, 164, 50], k = [16, 16, 14];
+      return [
+        { u: 2.5, v: -0.45, ru: 0.2, rv: 0.2, col: k, eye: true }, { u: 2.5, v: 0.45, ru: 0.2, rv: 0.2, col: k, eye: true },
+        { u: 3.5, v: 0, ru: 0.6, rv: 0.4, col: [240, 130, 40] },
+        { u: 2.3, v: 0, ru: 1.05, rv: 1.0, col: h },
+        { u: -0.2, v: -0.75, ru: 1.0, rv: 0.5, col: w }, { u: -0.2, v: 0.75, ru: 1.0, rv: 0.5, col: w },
+        { u: 0, v: 0, ru: 1.7, rv: 1.4, col: b }
+      ];
+    }
+    function stepDucklings(dt) {
+      if (!duck) { ducklings.length = 0; return; }
+      if (!ducklings.length) for (let i = 0; i < 4; i++) ducklings.push({ x: duck.x - Math.cos(duck.a) * (40 + 24 * i) * K, y: duck.y - Math.sin(duck.a) * (40 + 24 * i) * K, a: duck.a, wk: 0 });
+      let lx = duck.x, ly = duck.y, la = duck.a, gap = 40 * K;
+      for (let i = 0; i < ducklings.length; i++) {
+        const d = ducklings[i], side = (i % 2 ? 1 : -1) * 5 * K;
+        const tx = lx - Math.cos(la) * gap - Math.sin(la) * side, ty = ly - Math.sin(la) * gap + Math.cos(la) * side, dx = tx - d.x, dy = ty - d.y, dist = Math.hypot(dx, dy);
+        if (dist > 0.5) {
+          const sp = Math.min(dist * 3.2, 22 * K);
+          d.x += dx / dist * sp * dt; d.y += dy / dist * sp * dt;
+          const da = Math.atan2(Math.sin(Math.atan2(dy, dx) - d.a), Math.cos(Math.atan2(dy, dx) - d.a));
+          d.a += da * Math.min(1, dt * 6);
+        }
+        d.wk -= dt;
+        if (d.wk <= 0 && dist > 3 * K) { d.wk = 0.5; stamp(d.x - Math.cos(d.a) * 6 * K, d.y - Math.sin(d.a) * 6 * K, 1, 0.2); }
+        lx = d.x; ly = d.y; la = d.a; gap = 24 * K;
+      }
+    }
+    function drawDucklings() {
+      if (!ducklings.length) return;
+      const parts = ducklingParts(), a = 3.7 * K;
+      ducklings.forEach((d, i) => {
+        const bob = Math.sin(t * 2.2 + i * 1.7) * 0.6;
+        paintCritter(parts, d.x + 2, d.y + 3, d.a, a, 1, true);
+        paintCritter(parts, d.x, d.y + bob, d.a, a, 1, false);
+      });
+    }
+
+    // heron: lands at the edge, stalks a fish, strikes, scatters the pond
+    const HA = () => 9.5 * K, IDLE = 0.3;
+    function heronParts(ext, spread, flap) {
+      const body = P.dark ? [152, 166, 182] : [116, 130, 146], wing = P.dark ? [118, 132, 150] : [88, 102, 120], neck = P.dark ? [230, 233, 236] : [196, 201, 206], hu = 2.3 + ext * 6.6;
+      const p = [
+        { u: hu + 0.95, v: 0, ru: 0.9, rv: 0.16, col: [232, 176, 52] },
+        { u: hu + 0.2, v: -0.27, ru: 0.1, rv: 0.1, col: [16, 16, 14], eye: true }, { u: hu + 0.2, v: 0.27, ru: 0.1, rv: 0.1, col: [16, 16, 14], eye: true },
+        { u: hu, v: 0, ru: 0.5, rv: 0.38, col: neck },
+        { u: hu - 0.5, v: 0, ru: 0.35, rv: 0.5, col: [40, 46, 58] }
+      ];
+      for (let i = 0; i < 5; i++) p.push({ u: lerp(hu - 0.8, 1.7, i / 4), v: Math.sin(i / 4 * Math.PI) * 0.7 * (1 - ext), ru: 0.38, rv: 0.34, col: neck });
+      if (spread < 0.05) { p.push({ u: -0.3, v: -0.7, ru: 1.7, rv: 0.55, col: wing }, { u: -0.3, v: 0.7, ru: 1.7, rv: 0.55, col: wing }); }
+      p.push({ u: 0, v: 0, ru: 1.9, rv: 1.15, col: body }, { u: -2.3, v: 0, ru: 1.0, rv: 0.45, col: wing });
+      if (spread >= 0.05) {
+        const fl = 0.8 + 0.2 * Math.sin(flap), w = 0.8 + 2.2 * spread * fl;
+        p.push({ u: -3.0, v: 0, ru: 1.3, rv: 0.08, col: wing });
+        p.push({ u: -0.4, v: -w, ru: 1.3, rv: 0.5 + 2.2 * spread * fl, col: wing }, { u: -0.4, v: w, ru: 1.3, rv: 0.5 + 2.2 * spread * fl, col: wing });
+      }
+      return p;
+    }
+    const heronTip = h => (2.3 + h.ext * 6.6 + 1.85) * HA();
+    function heronTarget() {
+      const h = heron, n = count(), c = [];
+      for (let i = 0; i < n; i++) { const f = fish[i]; if (f.seen > 0.5 && f.species !== "turtle" && !f.air) c.push({ f, x: headX(f), y: headY(f) }); }
+      for (const fr of fry) if (!(fr.gone > t)) c.push({ fr, x: fr.x, y: fr.y });
+      let best = null, bd = 320 * K;
+      const sa = h.spot ? h.spot.a : h.a;
+      for (const o of c) {
+        const d = Math.hypot(o.x - h.x, o.y - h.y);
+        if (o.x < 40 || o.x > vw - 40 || o.y < 40 || o.y > vh - 40) continue;
+        const da = Math.atan2(Math.sin(Math.atan2(o.y - h.y, o.x - h.x) - sa), Math.cos(Math.atan2(o.y - h.y, o.x - h.x) - sa));
+        if (Math.abs(da) > 1.0) continue;
+        if (d < bd && d > 30 * K) { bd = d; best = o; }
+      }
+      return best;
+    }
+    function stepHeron(dt) {
+      if (!Qn().fx) { heron = null; return; }
+      const h = heron || (heron = { st: "away", until: t + rr(20, 40), x: 0, y: 0, a: 0, spread: 0, ext: 0, flap: 0, strikes: 0, max: 1, foot: 0, hold: 0, tgt: null, standUntil: 0, leaveAt: 0, leaveT: 0, sT: 0, struck: false, spot: null });
+      const a = HA(), dx = Math.cos(h.a), dy = Math.sin(h.a);
+      h.flap += dt * 10;
+      if (h.st === "away") {
+        h.spread = 0; h.ext = 0;
+        if (t < h.until) return;
+        for (let tries = 0; tries < 8; tries++) {
+          const e = (rnd() * 4) | 0, f = rr(0.15, 0.85), inset = 42 * K;
+          const sp = e === 0 ? { x: inset, y: f * vh, a: 0 } : e === 1 ? { x: vw - inset, y: f * vh, a: Math.PI } : e === 2 ? { x: f * vw, y: inset, a: Math.PI / 2 } : { x: f * vw, y: vh - inset, a: -Math.PI / 2 };
+          if (inBoxes(sp.x, sp.y, 110 * K)) continue;
+          h.spot = sp; h.a = sp.a; h.x = sp.x - Math.cos(sp.a) * 230 * K; h.y = sp.y - Math.sin(sp.a) * 230 * K;
+          h.st = "fly"; h.spread = 1; h.strikes = 0; h.max = 1 + ((rnd() * 3) | 0); h.leaveAt = t + rr(40, 70); h.tgt = null;
+          return;
+        }
+        h.until = t + 8;
+      } else if (h.st === "fly") {
+        const d = Math.hypot(h.spot.x - h.x, h.spot.y - h.y), sp = Math.min(150 * K, 30 * K + d * 1.6);
+        h.x += dx * sp * dt; h.y += dy * sp * dt; h.spread = sstep(0, 70 * K, d);
+        if (d < 3 * K) { h.x = h.spot.x; h.y = h.spot.y; h.spread = 0; h.ext = 0; h.st = "stand"; h.standUntil = t + rr(3, 6); rings.push({ x: h.x + dx * a * 0.4, y: h.y + dy * a * 0.4, born: t, k: K * 0.5, small: true }); }
+      } else if (h.st === "stand") {
+        h.ext += (IDLE - h.ext) * Math.min(1, dt * 4);
+        h.foot -= dt;
+        if (h.foot <= 0) { h.foot = rr(2.2, 3.4); rings.push({ x: h.x + dx * a * 0.5 - dy * a * 0.4, y: h.y + dy * a * 0.5 + dx * a * 0.4, born: t, k: K * 0.35, small: true, tiny: true }); }
+        if (t > h.standUntil) {
+          if (h.strikes >= h.max || t > h.leaveAt) { h.st = "leave"; h.leaveT = t; }
+          else { h.tgt = heronTarget(); if (h.tgt) { h.st = "stalk"; h.stalkUntil = t + 9; } else h.standUntil = t + rr(2, 4); }
+        }
+      } else if (h.st === "stalk") {
+        const o = h.tgt, tx = o.f ? headX(o.f) : o.fr.x, ty = o.f ? headY(o.f) : o.fr.y, d = Math.hypot(tx - h.x, ty - h.y);
+        const gone = (o.f && (o.f.seen < 0.5 || o.f.air)) || (o.fr && o.fr.gone > t);
+        if (gone || tx < 30 || tx > vw - 30 || ty < 30 || ty > vh - 30 || d > 360 * K || t > h.stalkUntil || inBoxes(h.x + dx * 30 * K, h.y + dy * 30 * K, 30 * K)) { h.st = "stand"; h.standUntil = t + rr(2, 4); return; }
+        const da = Math.atan2(Math.sin(Math.atan2(ty - h.y, tx - h.x) - h.a), Math.cos(Math.atan2(ty - h.y, tx - h.x) - h.a));
+        h.a += da * Math.min(1, dt * 1.6);
+        { const sd = Math.atan2(Math.sin(h.a - h.spot.a), Math.cos(h.a - h.spot.a)); if (Math.abs(sd) > 1.0) h.a = h.spot.a + Math.sign(sd) * 1.0; }
+        h.ext += (IDLE - h.ext) * Math.min(1, dt * 4);
+        if (d > 8.4 * a) { h.x += dx * 8 * K * dt; h.y += dy * 8 * K * dt; }
+        h.foot -= dt;
+        if (h.foot <= 0) { h.foot = 0.9; rings.push({ x: h.x + dx * a * 0.5, y: h.y + dy * a * 0.5, born: t, k: K * 0.4, small: true, tiny: true }); }
+        if (d <= 8.6 * a && Math.abs(da) < 0.25) { h.st = "strike"; h.sT = 0; h.struck = false; }
+      } else if (h.st === "strike") {
+        h.sT += dt;
+        h.ext = IDLE + (1 - IDLE) * (h.sT < 0.14 ? sstep(0, 0.14, h.sT) : h.sT < 0.26 ? 1 : 1 - sstep(0.26, 0.68, h.sT));
+        if (!h.struck && h.sT >= 0.14) {
+          h.struck = true;
+          const tip = heronTip(h), tx = h.x + dx * tip, ty = h.y + dy * tip, reach = 300 * K;
+          rings.push({ x: tx, y: ty, born: t, k: K * 0.9, small: false }); stamp(tx, ty, 3, 0.8); spray(tx, ty, 9, 28);
+          for (let j = 0; j < 4; j++) bubbles.push({ x: tx + rr(-8, 8) * K, y: ty + rr(-6, 6) * K, born: t + j * 0.08 });
+          const n = count();
+          for (let i = 0; i < n; i++) {
+            const f = fish[i], hx = headX(f), hy = headY(f), d = Math.hypot(hx - tx, hy - ty);
+            if (d < reach) { f.flee = Math.max(f.flee, 1 - d / reach * 0.7); f.fleeA = Math.atan2(hy - ty, hx - tx); }
+          }
+          let best = null, bd = 60 * K;
+          for (const fr of fry) { if (fr.gone > t) continue; const d = Math.hypot(fr.x - tx, fr.y - ty); if (d < bd) { bd = d; best = fr; } }
+          if (best && rnd() < 0.6) { best.gone = t + rr(40, 70); h.hold = t + 2.6; }
+        }
+        if (h.sT > 0.7) { h.ext = IDLE; h.strikes++; h.st = "stand"; h.standUntil = t + rr(2.5, 4); }
+      } else if (h.st === "leave") {
+        const u = t - h.leaveT, sp = Math.min(170 * K, 20 * K + u * 230 * K);
+        h.spread = Math.min(1, u / 0.45); h.ext = 0;
+        if (u > 0.2) { h.x += dx * sp * dt; h.y += dy * sp * dt; }
+        if (h.x < -260 * K || h.x > vw + 260 * K || h.y < -260 * K || h.y > vh + 260 * K) { h.st = "away"; h.until = t + rr(90, 180); }
+      }
+    }
+    function drawHeron() {
+      const h = heron;
+      if (!h || h.st === "away") return;
+      const a = HA(), parts = heronParts(h.ext, h.spread, h.flap), lift = h.spread * 14 * K, reach = h.spread > 0.05 ? 6.5 : 4.6 + 8 * h.ext;
+      paintCritter(parts, h.x + 3 + lift * 0.6, h.y + 4 + lift, h.a, a, 1 - 0.35 * h.spread, true, reach);
+      paintCritter(parts, h.x, h.y - lift * 0.25, h.a, a, 1, false, reach);
+      if (t < h.hold) { const tip = heronTip(h) + a * 0.4; put(126, dayNight([255, 170, 120], [200, 90, 50]), h.x + Math.cos(h.a) * tip, h.y + Math.sin(h.a) * tip, 0.95); }
+    }
+
+    // koi leap: a koi launches out of the water, arcs, and lands with a big splash
+    function stepLeap(dt) {
+      if (!Qn().fx) { if (leap) leap.f.air = false; leap = null; return; }
+      if (leap) {
+        const f = leap.f; leap.u = (t - leap.t0) / leap.dur;
+        if (leap.u >= 1) {
+          const x = headX(f), y = headY(f);
+          rings.push({ x, y, born: t, k: K * 1.15, small: false }, { x, y, born: t + 0.05, k: K * 0.6, small: true });
+          stamp(x, y, 4, 1); spray(x, y, 12, 34);
+          for (let j = 0; j < 4; j++) bubbles.push({ x: x + rr(-10, 10) * K, y: y + rr(-8, 8) * K, born: t + j * 0.07 });
+          for (const o of fish) { if (o === f || o.seen < 0.5) continue; const d = Math.hypot(headX(o) - x, headY(o) - y), R = 200 * K; if (d < R) { o.flee = Math.max(o.flee, 0.35 * (1 - d / R)); o.fleeA = Math.atan2(headY(o) - y, headX(o) - x); } }
+          f.air = false; leap = null; nextLeap = t + rr(45, 100);
+        }
+        return;
+      }
+      if (t < nextLeap) return;
+      const n = count(), c = [];
+      for (let i = 0; i < n; i++) {
+        const f = fish[i], hx = headX(f), hy = headY(f);
+        if (f.species === "turtle" || f.seen < 0.95 || f.flee > 0.05 || f.meal || f.rise > 0.3) continue;
+        if (hx < vw * 0.08 || hx > vw * 0.92 || hy < vh * 0.08 || hy > vh * 0.92 || inBoxes(hx, hy, 100 * K)) continue;
+        c.push(f);
+      }
+      if (!c.length) { nextLeap = t + 5; return; }
+      const f = c[(rnd() * c.length) | 0], x = headX(f), y = headY(f);
+      leap = { f, t0: t, dur: rr(0.95, 1.2), u: 0 }; f.air = true;
+      rings.push({ x, y, born: t, k: K * 0.9, small: false }); stamp(x, y, 3, 0.8); spray(x, y, 7, 22);
+    }
+    function leapParts(f, swing) {
+      const sc = (P.koi && P.koi[f.colour]) || P.koi.course, v = f.variety;
+      const body = f.species === "ryukin" || v === "ogon" ? sc.red : v === "asagi" ? sc.slate : sc.white;
+      const patch = f.species === "ryukin" || v === "ogon" ? null : (v === "utsuri" || v === "bekko") ? sc.black : sc.red;
+      const p = [
+        { u: 3.4, v: -0.3, ru: 0.13, rv: 0.13, col: [16, 16, 14], eye: true }, { u: 3.4, v: 0.3, ru: 0.13, rv: 0.13, col: [16, 16, 14], eye: true },
+        { u: 3.0, v: 0, ru: 1.0, rv: 0.7, col: v === "kohaku" && patch ? sc.red : body },
+        { u: 1.4, v: -1.25, ru: 0.8, rv: 0.32, rot: -0.55, col: sc.fin }, { u: 1.4, v: 1.25, ru: 0.8, rv: 0.32, rot: 0.55, col: sc.fin }
+      ];
+      if (patch) p.push({ u: 0.5, v: -0.25, ru: 1.1, rv: 0.55, col: patch }, { u: -1.2, v: 0.3, ru: 0.9, rv: 0.5, col: patch });
+      if (v === "sanke" || v === "showa" || v === "goshiki") p.push({ u: 1.5, v: 0.3, ru: 0.5, rv: 0.3, col: sc.black });
+      p.push({ u: 0.2, v: 0, ru: 2.6, rv: 0.95, col: body }, { u: -3.0, v: swing * 0.4, ru: 1.5, rv: 0.8, col: sc.fin }, { u: -4.1, v: swing, ru: 0.9, rv: 1.1, col: sc.fin });
+      return p;
+    }
+    function drawLeap() {
+      if (!leap) return;
+      const f = leap.f, u = clamp(leap.u, 0, 1), arc = Math.sin(Math.PI * u), nd = f.nodes, N2 = nd.length / 2;
+      const hx = headX(f), hy = headY(f), tx = hx + nd[(N2 - 1) * 2] * K, ty = hy + nd[(N2 - 1) * 2 + 1] * K;
+      const len = Math.hypot(hx - tx, hy - ty) || 1, ang = Math.atan2(hy - ty, hx - tx), cx = (hx + tx) / 2, cy = (hy + ty) / 2;
+      const a = len / 7.4 * (1 + 0.5 * arc), lift = arc * 16 * K, swing = Math.sin(t * 16) * 0.5, parts = leapParts(f, swing);
+      paintCritter(parts, cx + 3 + lift * 0.5, cy + 4 + lift * 1.1, ang, a, 0.95 - 0.4 * arc, true, 5.6);
+      paintCritter(parts, cx, cy - lift * 0.5, ang, a, 1, false, 5.6);
+    }
+
+    // floating lanterns at night
+    function stepLanterns(dt) {
+      const ok = P.dark && skyOn && P.night > 0.3 && Qn().fx, cap = Qn().fx > 1 ? 5 : 3;
+      if (P.night < 0.1 || !Qn().fx) { lanterns.length = 0; return; }
+      if (ok && lanterns.length < cap && t >= nextLantern) {
+        nextLantern = t + rr(8, 16);
+        if (rnd() < 0.5) lanterns.push({ x: -12 * K, y: rr(0.15, 0.85) * vh, vx: rr(5, 8) * K, vy: rr(-1.5, 1.5) * K, ph: rnd() * 6.28, age: 0, rg: 0 });
+        else lanterns.push({ x: rr(0.1, 0.9) * vw, y: vh + 12 * K, vx: rr(-2, 2) * K, vy: -rr(4, 7) * K, ph: rnd() * 6.28, age: 0, rg: 0 });
+      }
+      for (let i = lanterns.length - 1; i >= 0; i--) {
+        const l = lanterns[i]; l.age += dt;
+        l.x += (l.vx + Math.sin(t * 0.4 + l.ph) * 1.5 * K) * dt; l.y += (l.vy + Math.cos(t * 0.33 + l.ph) * 1.5 * K) * dt;
+        l.rg -= dt;
+        if (l.rg <= 0) { l.rg = 3.5; rings.push({ x: l.x, y: l.y, born: t, k: K * 0.35, small: true, tiny: true }); }
+        if (l.age > 4 && (l.x < -30 * K || l.x > vw + 30 * K || l.y < -30 * K || l.y > vh + 30 * K)) lanterns.splice(i, 1);
+      }
+    }
+    function drawLanterns() {
+      if (!lanterns.length) return;
+      const al = clamp((P.night - 0.1) * 2.2, 0, 1), pool = pack([255, 176, 84]), edge = pack([214, 98, 40]), core = pack([255, 214, 120]);
+      for (const l of lanterns) {
+        const f = Math.min(1, l.age * 0.4) * al, fl = 0.88 + 0.12 * Math.sin(t * 5.1 + l.ph * 2) * Math.sin(t * 2.3 + l.ph), R = 7, pc = Math.floor(l.x / cw), pr = Math.floor(l.y / ch);
+        for (let dr = -R; dr <= R; dr++) for (let dc = -R; dc <= R; dc++) {
+          const d = Math.hypot(dc, dr * ch / cw);
+          if (d > R || (dc >= -1 && dc <= 1 && dr >= -1 && dr <= 1)) continue;
+          putTile(pool, (pc + dc) * cw + cw / 2, (pr + dr) * ch + ch / 2, f * fl * 0.34 * (1 - d / R) ** 2);
+        }
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) putTile(dc === 0 && dr !== -1 ? core : edge, (pc + dc) * cw + cw / 2, (pr + dr) * ch + ch / 2, f * (dc === 0 ? 0.98 : 0.85) * fl);
+        put(43, pack([140, 60, 24]), l.x, l.y, f * 0.8);
+      }
+    }
+
     function stepLife(dt) {
       lifeClock += dt;
       const qn = Qn(), cap = qn.fx > 1 ? 12 : qn.fx ? 7 : 3;
@@ -1622,23 +1888,25 @@
       stepWeather(dt);
       for (let i = drift.length - 1; i >= 0; i--) {
         const d = drift[i]; d.age += dt;
-        const wx = K * (4 + 9 * (noise(d.x / 200 + t * 0.02, d.y / 200, 21) - 0.5)), wy = K * 10 * (noise(d.x / 200, d.y / 200 - t * 0.02, 33) - 0.5);
+        const wx = K * (4 + 9 * (noise(d.x / 200 + t * 0.02, d.y / 200, 21) - 0.5)), wy = K * 10 * (noise(d.x / 200, d.y / 200 - t * 0.02, 33) - 0.5) + (d.type === "blossom" ? 9 * K : 0);
         d.vx += (wx - d.vx) * dt * 0.5; d.vy += (wy - d.vy) * dt * 0.5; d.x += d.vx * dt; d.y += d.vy * dt; d.rot += d.spin * dt;
         if (d.age > d.life || d.x < -30 || d.x > vw + 30 || d.y < -30 || d.y > vh + 30) drift.splice(i, 1);
       }
       if (fry.length !== (qn.fx > 1 ? 7 : qn.fx ? 4 : 0)) makeFry();
       stepFry(dt); stepDragon(dt); stepFlies(dt); stepFrog(dt); stepDuck(dt);
+      stepDucklings(dt); stepStriders(dt); stepHeron(dt); stepLeap(dt); stepLanterns(dt);
     }
     function drawDrift() {
       for (const d of drift) {
         const a = Math.min(1, d.age * 0.6, (d.life - d.age) * 0.3), k = Math.floor(d.rot) & 3;
-        if (d.type === "petal") put([44, 126, 39, 45][k], d.col, d.x, d.y, 0.95 * a);
+        if (d.type === "blossom") put([42, 111, 42, 183][k], d.col, d.x, d.y, 0.95 * a);
+        else if (d.type === "petal") put([44, 126, 39, 45][k], d.col, d.x, d.y, 0.95 * a);
         else put([38, 37, 43, 42][k], d.col, d.x, d.y, 0.95 * a);
       }
     }
 
-    function paintCritter(parts, cx, cy, ang, a, alpha, shadowOnly) {
-      const ca = Math.cos(ang), sa = Math.sin(ang), R = a * 4.4, pure = glyphMode();
+    function paintCritter(parts, cx, cy, ang, a, alpha, shadowOnly, reach) {
+      const ca = Math.cos(ang), sa = Math.sin(ang), R = a * (reach || 4.4), pure = glyphMode();
       const gap = Math.max(0.8, cw * 0.14), sn = v => Math.round(v * dpr) / dpr;
       const c0 = Math.max(0, Math.floor((cx - R) / cw)), c1 = Math.min(cols - 1, Math.floor((cx + R) / cw));
       const r0 = Math.max(0, Math.floor((cy - R) / ch)), r1 = Math.min(rows - 1, Math.floor((cy + R) / ch));
@@ -1920,8 +2188,8 @@
       }
     }
     function drawBed() { drawMoon(); drawStones(); }
-    function drawSurface() { drawDrift(); drawFry(); }
-    function drawAbove() { drawFrog(); drawDuck(); drawDragon(); drawFlies(); drawWeather(); drawTufts(); }
+    function drawSurface() { drawDrift(); drawFry(); drawStriders(); drawLanterns(); }
+    function drawAbove() { drawFrog(); drawDuck(); drawDucklings(); drawLeap(); drawHeron(); drawDragon(); drawFlies(); drawWeather(); drawTufts(); }
 
     function drawFinish() {
       if (skyOn && P.tintK > 0.01) {
@@ -1938,7 +2206,7 @@
       const rawDim = opts.dim ? opts.dim() : null;
       lastBoxes = Array.isArray(rawDim) ? rawDim : rawDim ? [rawDim] : [];
       lastBox = lastBoxes[0] || null;
-      const order = fish.filter(f => f.seen > 0).sort((a, b) => a.depth - b.depth);
+      const order = fish.filter(f => f.seen > 0 && !f.air).sort((a, b) => a.depth - b.depth);
       updateCaus();
       fid++;
       for (const f of order) rasterize(f);
@@ -2022,7 +2290,7 @@
       makeFish();
       makePads();
       paws.length = rings.length = drops.length = food.length = bubbles.length = 0;
-      drift.length = flakes.length = flies.length = 0; dragon = frog = duck = null; rc = 0; decorSeed = Math.floor(Math.random() * 1e6); buildDecor(); makeFry();
+      drift.length = flakes.length = flies.length = 0; dragon = frog = duck = heron = leap = stridHome = null; ducklings.length = striders.length = lanterns.length = 0; nextLeap = 22; nextLantern = 4; rc = 0; decorSeed = Math.floor(Math.random() * 1e6); buildDecor(); makeFry();
       wake.fill(0); wakeTmp.fill(0);
       t = 0;
       const n = count();
@@ -2116,7 +2384,7 @@
       get time() { return t; },
 
       get fish() { return fish; },
-      get life() { return { dragon, frog, duck, fry, drift: drift.length, flies: flies.length, weather: weatherNow, quality: Qn().name, pads: pads.map(p => ({ open: +p.open.toFixed(2), lotus: p.lotus, variant: p.variant })) }; },
+      get life() { return { heron, leap: leap && { u: leap.u, f: leap.f.variety }, ducklings: ducklings.length, striders: striders.length, lanterns: lanterns.length, dragon, frog, duck, fry, drift: drift.length, flies: flies.length, weather: weatherNow, quality: Qn().name, pads: pads.map(p => ({ open: +p.open.toFixed(2), lotus: p.lotus, variant: p.variant })) }; },
       get food() { return food; },
       get stats() {
         return {
@@ -2134,7 +2402,24 @@
         return [n >> 16, (n >> 8) & 255, n & 255, tintA[i]];
       },
 
-      light: (x, y) => caus(x, y)
+      light: (x, y) => caus(x, y),
+
+      stir(x, y) {
+        let s = 0;
+        for (const f of fish) {
+          if (f.seen < 0.5 || f.air) continue;
+          const hx = headX(f), hy = headY(f), mx = hx + f.nodes[(f.nodes.length / 2 >> 1) * 2] * K, my = hy + f.nodes[(f.nodes.length / 2 >> 1) * 2 + 1] * K, R = 110 * K;
+          const d1 = Math.hypot(x - hx, y - hy), d2 = Math.hypot(x - mx, y - my), d = d1 < d2 ? d1 : d2;
+          if (d < R) s = Math.max(s, (1 - d / R) ** 1.6 * 0.9);
+        }
+        for (const g of rings) {
+          if (g.small) continue;
+          const age = t - g.born; if (age < 0 || age > 2.4) continue;
+          const R = (age * 74 + 26) * g.k, band = 40 * K, e = Math.abs(Math.hypot(x - g.x, y - g.y) - R);
+          if (e < band) s = Math.max(s, (1 - e / band) * (1 - age / 2.4));
+        }
+        return s;
+      }
     };
   }
 
@@ -2274,28 +2559,29 @@
         const px = box ? box.left + (c + 0.5) * cw * sx : 0, py = box ? box.top + (r + 0.5) * ch * sy : 0;
         const k = look.tint && look.tint(px, py), w = k ? Math.min(1, k[3] * 1.35) : 0;
         const l = look.light ? clamp((look.light(px, py) - 0.72) / 0.28, 0, 1) : 0, L = l * l * (3 - 2 * l);
+        const sh = look.stir ? Math.min(1, look.stir(px, py) * 1.2) : 0, ox = sh > 0.03 ? Math.sin(now * 9 + c * 0.8 + r * 0.45) * sh * cw * 0.2 : 0, oy = sh > 0.03 ? Math.cos(now * 8 + c * 0.5 - r * 0.9) * sh * ch * 0.1 : 0, gl = sh > 0.03 ? sh * 0.3 * (0.5 + 0.5 * Math.sin(now * 11 + c * 1.3 + r)) : 0;
         const col = from.map((f, j) => {
           let n = f + (to[j] - f) * x;
 
           if (k && !lightMode) n += (k[j] - n) * w * 0.4;
-          return lightMode ? n : n + (255 - n) * 0.3 * L;
+          return lightMode ? n : n + (255 - n) * Math.min(1, 0.3 * L + gl);
         });
 
         const fill = lightMode ? inkFill : css(pack(col));
         const solidV = edge ? 0.56 : 0.34;
 
-        if (e) glyph(EDGE[e], c * cw + cw / 2 + ex[i], r * ch + ch / 2 + ey[i],
+        if (e) glyph(EDGE[e], c * cw + cw / 2 + ex[i] + ox, r * ch + ch / 2 + ey[i] + oy,
           lightMode ? Math.min(1, tone * 1.3) : tone, fill);
         else if (v >= solidV) {
 
-          const x0 = snap(c * cw + gap), y0 = snap(r * ch + gap), tw = snap((c + 1) * cw - gap) - x0, th = snap((r + 1) * ch - gap) - y0;
+          const x0 = snap(c * cw + gap + ox), y0 = snap(r * ch + gap + oy), tw = snap((c + 1) * cw - gap) - x0, th = snap((r + 1) * ch - gap) - y0;
 
           ctx.globalAlpha = (lightMode ? 0.15 : 0.5) * tone; ctx.fillStyle = lightMode ? css(pack(mul(from, 0.3))) : water; ctx.fillRect(x0 + 1, y0 + 1, tw, th);
           ctx.globalAlpha = tone; ctx.fillStyle = fill;
           ctx.fillRect(x0, y0, tw, th);
-          if (cw > 5) glyph(v > 0.9 ? (h < 0.5 ? "#" : "@") : "%", c * cw + cw / 2, r * ch + ch / 2, (lightMode ? 0.14 : 0.2) * tone, water);
+          if (cw > 5) glyph(v > 0.9 ? (h < 0.5 ? "#" : "@") : "%", c * cw + cw / 2 + ox, r * ch + ch / 2 + oy, (lightMode ? 0.14 : 0.2) * tone, water);
 
-        } else glyph(v > 0.32 ? "+" : ":", c * cw + cw / 2, r * ch + ch / 2,
+        } else glyph(v > 0.32 ? "+" : ":", c * cw + cw / 2 + ox, r * ch + ch / 2 + oy,
           tone * (lightMode ? Math.min(1, 0.55 + v * 1.4) : 0.95), fill);
         if (G) {
           const q = i * 4, ga = gk * tone * (v >= 0.62 ? 1 : v) * (0.16 + 0.6 * w + 0.32 * L);

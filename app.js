@@ -37,7 +37,7 @@
   const pick = (k, ok, d) => { const v = q.get(k) ?? look0[k]; return ok.includes(v) ? v : d; };
   const looks = {
     quality: pick("quality", ["auto", "low", "med", "high"], "auto"), style: pick("style", ["tile", "glyph"], "tile"),
-    weather: pick("weather", ["auto", "none", "rain", "snow", "leaves"], "auto"), sky: pick("sky", ["on", "off"], "on"),
+    weather: pick("weather", ["auto", "none", "rain", "snow", "leaves", "blossom"], "auto"), sky: pick("sky", ["on", "off"], "on"),
     crisptext: pick("crisptext", ["on", "off"], "off"), lure: pick("lure", ["on", "off"], "on")
   };
   const saveLooks = () => { try { localStorage.setItem(LOOK_KEY, JSON.stringify(looks)); } catch (e) {  } };
@@ -63,7 +63,7 @@
   let current = words();
   const serif = `"Noto Serif Display", "Iowan Old Style", Georgia, serif`;
 
-  const look = { tint: pond.tint, light: pond.light };
+  const look = { tint: pond.tint, light: pond.light, stir: pond.stir };
   const title = AsciiMark(titleCanvas, () => ({
     text: current.title, font: `700 ${narrow() ? 120 : own ? 170 : 230}px ${serif}`,
     cw: narrow() ? 4 : 7, ch: narrow() ? 5 : 9, maxW: Math.min(innerWidth * (narrow() ? 0.9 : 0.8), own ? 700 : 820), edge: true, glow: 1, bold: 0.012, base: looks.crisptext !== "on" ? 0 : 0.86
@@ -507,7 +507,7 @@
     if (n >= 0) setTheme(THEMES[n]);
     else if (e.key === "t" || e.key === "T") setTheme(THEMES[(THEMES.indexOf(root.dataset.theme) + 1) % 3]);
     else if (e.key === "q" || e.key === "Q") cycleLook("quality", ["auto", "low", "med", "high"], v => pond.setQuality(v));
-    else if (e.key === "w" || e.key === "W") cycleLook("weather", ["auto", "none", "rain", "snow", "leaves"], v => pond.setWeather(v));
+    else if (e.key === "w" || e.key === "W") cycleLook("weather", ["auto", "none", "rain", "snow", "leaves", "blossom"], v => pond.setWeather(v));
     else if (e.key === "n" || e.key === "N") cycleLook("sky", ["on", "off"], v => pond.setSky(v === "on"));
     else if (e.key === "/" && searchIn && !bare) { e.preventDefault(); searchIn.focus(); }
     else if (e.key === "c" || e.key === "C") cycleLook("crisptext", ["on", "off"], () => buildWords());

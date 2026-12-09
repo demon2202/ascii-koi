@@ -50,7 +50,7 @@ body::after {
 .intro-box { position: relative; isolation: isolate; display: grid; justify-items: center; gap: 0px; }
 .wordmark, .wordmark-tag, .wordmark-date { display: block; }
 .wordmark-tag { margin-top: -38px; }
-.wordmark-date { margin-top: -18px; }
+.wordmark-date { margin-top: -5px; }
 
 .mark-glow { position: absolute; z-index: -1; pointer-events: none; filter: blur(var(--blur, 14px)); }
 @media (max-width: 720px) { .wordmark-tag { margin-top: -18px; } .wordmark-date { margin-top: -8px; } }
@@ -120,6 +120,10 @@ body::after {
 }
 .top-btn[aria-pressed="false"] {
   opacity: 0.45;
+}
+.debug {
+  position: fixed; left: max(16px, env(safe-area-inset-left)); top: max(16px, env(safe-area-inset-top)); z-index: 4; margin: 0;
+  font: 11px/1.5 "Geist Mono", ui-monospace, Menlo, monospace; color: var(--ink); opacity: 0.8; white-space: pre; pointer-events: none;
 }
 .hint { margin: 0; display: flex; gap: 18px; flex-wrap: wrap; }
 .hint b { font-weight: 500; color: var(--ink); }
