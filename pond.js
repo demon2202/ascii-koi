@@ -14,6 +14,7 @@
   const mixC = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
   const mul = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
   const pack = c => (clamp(c[0] | 0, 0, 255) << 16) | (clamp(c[1] | 0, 0, 255) << 8) | clamp(c[2] | 0, 0, 255);
+  const mixRGB = (a, b, k) => ((((a >> 16) + (((b >> 16) - (a >> 16)) * k)) | 0) << 16) | (((((a >> 8) & 255) + ((((b >> 8) & 255) - ((a >> 8) & 255)) * k)) | 0) << 8) | (((a & 255) + (((b & 255) - (a & 255)) * k)) | 0);
   const css = n => `rgb(${n >> 16},${(n >> 8) & 255},${n & 255})`;
   const MONO = `"Geist Mono", ui-monospace, Menlo, monospace`;
 
@@ -127,10 +128,14 @@
   const inPatch = (m, s, vn, wob) => ((s - m.s) / m.rs) ** 2 + ((vn - m.v) / m.rv) ** 2 < 1 + wob;
   function skin(f, s, vn, across) {
     if (f.variety === "turtle") {
-      if (across < 0 || across > 0.8) return 1;
-
-      const ss = (s - 0.16) / 0.58, zone = across < 0.36 ? 0 : 1, idx = zone ? Math.floor(ss * 4 + (vn > 0 ? 0.5 : 0)) : Math.floor(ss * 5);
-      return (zone + idx) & 1 ? 2 : 0;
+      // a turtle: dark hide for the head, neck, tail and flippers, and a domed
+      // carapace in the middle with rows of scutes and a light keel down the spine
+      if (across < 0 || across > 0.84) return 0;            // hide: head, neck, flippers, soft rim
+      if (s < 0.145 || s > 0.735) return 0;                 // head in front, tail behind
+      const ss = (s - 0.145) / 0.59, ac = across / 0.84;
+      if (ac < 0.08) return 1;                              // keel, catching the light
+      const row = Math.floor(ss * 3.2 + (ac > 0.5 ? 0.5 : 0)), col = Math.floor(ac * 3.2);
+      return ((row + col) & 1) ? 2 : 1;
     }
     if (f.variety === "ogon") return 1;
     if (f.variety === "asagi") return across < 0.58 && s < f.sp.bodyEnd * 0.92 ? 2 : 1;
@@ -211,6 +216,7 @@
   const SEEN = [[0, 0], [0.06, 1, "o"], [1.1, 1, "l"], [END, 0]];
 
   const LEG = 8.4, HAND = 10, TOES = [-1.12, -0.38, 0.38, 1.12];
+  const EDGE8 = [[0, -1], [0, 1], [-1, 0], [1, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]];
 
   const FLOAT = 16, SINKING = 2.5;
   const STEP = 1 / 60;
@@ -339,6 +345,25 @@
         });
       });
     }
+    // ---------- one pond, shared space ----------
+    // Every swimmer and walker registers itself with a body radius. A pair of bodies
+    // that get closer than their radii make an obstacle the fish steer around; the
+    // surface residents (duck, frog, dragonfly) are obstacles no fish may enter, so
+    // species never end up piled on one another.
+    const bodies = [];
+    function regBody(kind, x, y, r, other) { bodies.push({ kind, x, y, r, other }); }
+    // walkers stay out of each other's space and out of the water birds' wake
+    function keepApart(self, x, y, r, w) {
+      let sx = 0, sy = 0;
+      for (let i = 0; i < bodies.length; i++) {
+        const o = bodies[i];
+        if (o.other === self) continue;
+        if (self === "fish" && o.kind === "fish") continue;   // shoaling fish use their own weights
+        const dx = x - o.x, dy = y - o.y, d = Math.hypot(dx, dy) || 1, reach = (r + o.r) * 1.28;
+        if (d < reach) { const k = (1 - d / reach) / d; sx += dx * k; sy += dy * k; }
+      }
+      return { x: sx * w, y: sy * w };
+    }
     function stepPads(dt) {
       for (let i = 0; i < pads.length; i++) {
         const p = pads[i];
@@ -439,6 +464,18 @@
     }
 
     function step(dt) {
+      // refresh the shared registry: fish first, then whatever surface life exists
+      bodies.length = 0;
+      const alive = count();
+      for (let i = 0; i < alive; i++) {
+        const f = fish[i];
+        if (!(f.seen > 0.5) || f.air) continue;
+        regBody("fish", headX(f), headY(f), (f.species === "turtle" ? 0.3 : 0.34) * f.L0 * K, f);
+      }
+      if (duck) regBody("duck", duck.x, duck.y, 0.6 * 11.2 * K, duck);
+      if (frog) { const pp = padPos(frog.pad); regBody("frog", pp.x, pp.y, 0.34 * pp.R, frog); }
+      if (dragon && dragon.st !== "away") regBody("dragon", dragon.x, dragon.y, 8.6 * K, dragon);
+      if (heron && heron.st !== "away") regBody("heron", heron.x, heron.y, 5.2 * K, heron);
       const zw = Math.max(1, vw), zh = Math.max(1, vh), k = K;
       const maxTilt = 1.0, yLo = 0.08, yHi = 1 - yLo, sepR = 115 * k;
       const menu = food.filter(p => p.eaten < 0 && t > p.land - 0.25 && t - p.land < FLOAT);
@@ -474,15 +511,31 @@
           for (let j = 0; j < n; j++) {
             if (j === i) continue;
             const o = fish[j];
+            if (!(o.seen > 0.5) || o.air) continue;
             let dx = hx - headX(o), dy = hy - headY(o);
             if (dx > zw * 0.5) dx -= zw; else if (dx < -zw * 0.5) dx += zw;
-            const d = Math.hypot(dx, dy);
-            if (d > 1 && d < sepR) { const w = (1 - d / sepR) / d; sx += dx * w; sy += dy * w; }
+            const d = Math.hypot(dx, dy), want = (f.L0 + o.L0) * k * 0.62;
+            if (d > 1 && d < want) { const w = (1 - d / want) / d * 3.2; sx += dx * w; sy += dy * w; }
+          }
+          // surface residents (duck, frog, dragonfly, heron) are hard obstacles
+          for (let b = 0; b < bodies.length; b++) {
+            const o = bodies[b];
+            if (o.kind === "fish") continue;
+            const dx = hx - o.x, dy = hy - o.y, dd = Math.hypot(dx, dy) || 1, want = o.r + 0.42 * f.L0 * k;
+            if (dd < want * 1.35) { const w = ((1 - dd / (want * 1.35)) * 3.2) / dd; sx += dx * w; sy += dy * w; }
           }
           if (sx || sy) {
             const away = Math.atan2(sy, sx);
             const diff = Math.atan2(Math.sin(away - f.a), Math.cos(away - f.a));
-            turn += clamp(diff * 1.4, -1.2, 1.2);
+            turn += clamp(diff * 1.6, -1.6, 1.6);
+          }
+          // and a soft wall so a fish never slides through the pond edge when it flees
+          const edge = 26 * k;
+          const hxo = hx + Math.cos(f.a) * 40 * k, hyo = hy + Math.sin(f.a) * 40 * k;
+          if (hxo < edge || hyo < edge || hxo > vw - edge || hyo > vh - edge) {
+            const aim = Math.atan2(vh / 2 - hy, vw / 2 - hx);
+            const diff = Math.atan2(Math.sin(aim - f.a), Math.cos(aim - f.a));
+            turn += clamp(diff * 1.3, -1.4, 1.4);
           }
         }
         const tilt = Math.atan2(Math.sin(f.a - base), Math.cos(f.a - base));
@@ -594,8 +647,36 @@
         const turnSlow = 1 - 0.42 * turnMag * (f.flee > 0.2 ? 0.35 : 1);
         const speed = f.cruise * (0.65 + 0.7 * f.beat) * hurry * turnSlow;
         const dx = Math.cos(f.a) * speed * dt, dy = Math.sin(f.a) * speed * dt;
-        f.nx += dx * k / zw;
-        f.ny += dy * k / zh;
+        let nxp = f.nx + dx * k / zw, nyp = f.ny + dy * k / zh;
+        if (i < n) {
+          const pxw = nxp * vw, pyw = nyp * vh;
+          for (let b = 0; b < bodies.length; b++) {
+            const o = bodies[b];
+            if (o.kind === "fish") continue;
+            const ox = pxw - o.x, oy = pyw - o.y, dd = Math.hypot(ox, oy) || 1, want = o.r + 0.52 * f.L0 * k;
+            if (dd >= want) continue;
+            // slide along the obstacle instead of entering it
+            const nx0 = ox / dd, ny0 = oy / dd, dot = (nxp - f.nx) * nx0 + (nyp - f.ny) * ny0;
+            nxp += (o.x + nx0 * want - pxw) / vw;
+            nyp += (o.y + ny0 * want - pyw) / vh;
+            if (dot < 0) { f.turn += (nx0 * -Math.sin(f.a) + ny0 * Math.cos(f.a)) * 0.6; }
+          }
+        }
+        // if a pair of fish still ends up almost touching (two fish turning into each
+        // other at the same moment), give them a small direct push so bodies never merge
+        if (i < n) {
+          for (let j = i + 1; j < n; j++) {
+            const o = fish[j];
+            if (!(o.seen > 0.5) || o.air) continue;
+            let ddx = headX(o) - headX(f), ddy = headY(o) - headY(f);
+            const dd = Math.hypot(ddx, ddy), want = (f.L0 + o.L0) * K * 0.62;
+            if (dd >= want || dd < 0.001) continue;
+            const push = (want - dd) * 0.5 / dd;
+            f.nx -= ddx * push / vw; f.ny -= ddy * push / vh;
+            o.nx += ddx * push / vw; o.ny += ddy * push / vh;
+          }
+        }
+        f.nx = nxp; f.ny = nyp;
 
         const nd = f.nodes;
         for (let j = 1; j < N; j++) { nd[j * 2] -= dx; nd[j * 2 + 1] -= dy; }
@@ -739,6 +820,7 @@
       const lx = -0.6, ly = -0.8, pure = glyphMode(), dither = Qn().dither && !pure || (pure && Qn().dither);
       const dimEdge = 28 * k, bx0 = c0 * cw - dimEdge, bx1 = (c1 + 1) * cw + dimEdge, by0 = r0 * ch - dimEdge, by1 = (r1 + 1) * ch + dimEdge;
       const needDim = lastBoxes.some(b => b.left < bx1 && b.right > bx0 && b.top < by1 && b.bottom > by0);
+      const mask = new Float32Array((c1 - c0 + 1) * (r1 - r0 + 1));
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
           const x = c * cw, y = r * ch;
@@ -755,6 +837,7 @@
             hits++;
           }
           if (!hits) continue;
+          mask[(r - r0) * (c1 - c0 + 1) + (c - c0)] = hits / 5;
           const dm = needDim ? dimAt(x + cw * 0.5, y + ch * 0.5) : 1;
           const cover = hits / 5, i = r * cols + c;
           const side = v >= 0 ? 1 : -1;
@@ -834,7 +917,41 @@
           if (gC) { glyphRGB[i] = pack(gC); glyphA[i] = gA; glyphCode[i] = g.charCodeAt(0); }
         }
       }
+      paintFishInk(f, k, L, c0, r0, c1 - c0 + 1, r1 - r0 + 1, mask);
     }
+
+    // draw a fish's outline: a thin ink edge just outside the fins and flanks, light
+    // enough to read as a drawing line. Only the cells that touch the body are visited.
+    let inkList = new Int32Array(256), inkN = 0;
+    function paintFishInk(f, k, L, c0, r0, nc, nr, mask) {
+      const inkC = fishInk(f), alpha = (P.dark ? 0.5 : 0.34) * f.seen, gap = Math.max(0.8, cw * 0.14), sn = v => Math.round(v * dpr) / dpr;
+      const inkRGB = pack(inkC), pure = glyphMode(), need = nc * nr * 8;
+      inkN = 0;
+      for (let r = 0; r < nr; r++) for (let c = 0; c < nc; c++) {
+        if (!(mask[r * nc + c] > 0)) continue;
+        for (let j = 0; j < 8; j++) {
+          const dc = EDGE8[j][0], dr = EDGE8[j][1], cj = c + dc, rj = r + dr;
+          if (cj < 0 || rj < 0 || cj >= nc || rj >= nr || mask[rj * nc + cj] > 0) continue;
+          if (inkN + 4 > inkList.length) { const bigger = new Int32Array(inkList.length * 2); bigger.set(inkList); inkList = bigger; }
+          inkList[inkN++] = cj; inkList[inkN++] = rj; inkList[inkN++] = dc && dr ? 0 : 1;
+        }
+      }
+      for (let i = 0; i < inkN; i += 3) {
+        const cc = c0 + inkList[i], rr2 = r0 + inkList[i + 1];
+        if (cc < 0 || rr2 < 0 || cc >= cols || rr2 >= rows) continue;
+        const gi = rr2 * cols + cc;
+        if (tileA[gi] > 0.15 || glyphA[gi] > 0.15) continue;
+        const a = alpha * (inkList[i + 2] ? 0.8 : 1);
+        if (!tileA[gi] && !glyphA[gi]) touched.push(gi);
+        if (pure) { glyphRGB[gi] = inkRGB; glyphA[gi] = Math.min(0.92, a * 1.5); glyphCode[gi] = lumRamp(inkC).charCodeAt(0); continue; }
+        tileRGB[gi] = inkRGB; tileA[gi] = a;
+      }
+    }
+    const fishInk = f => {
+      if (f.variety === "turtle") return P.dark ? [22, 26, 16] : [52, 46, 30];
+      const kc = P.koi[f.colour] || P.koi.course;
+      return P.dark ? mul(mixC(kc.black, [0, 0, 0], 0.35), 1) : mixC(mul(kc.black, 0.55), P.water, 0.28);
+    };
 
     const water = (x, y) => !paused && !reduce && x >= 0 && x <= vw && y >= 0 && y <= vh;
 
@@ -1158,14 +1275,14 @@
         gold: scheme([230, 164, 52], [222, 228, 232], [98, 74, 42]),
         sakura: scheme([238, 132, 128], [250, 240, 228], [66, 60, 70]),
         asagi: scheme([232, 102, 72], [214, 222, 230], [72, 108, 142]),
-        turtle: scheme([196, 160, 88], [104, 146, 92], [62, 88, 60])
+        turtle: scheme([176, 146, 84], [86, 100, 72], [96, 76, 42])
       } : {
         course: scheme(P.red, P.white, P.black),
         vermilion: scheme([176, 38, 22], [250, 247, 242], [16, 14, 13]),
         gold: scheme([178, 116, 22], [244, 246, 248], [58, 42, 24]),
         sakura: scheme([182, 76, 78], [252, 245, 240], [38, 34, 42]),
         asagi: scheme([188, 62, 34], [238, 243, 248], [44, 72, 98]),
-        turtle: scheme([168, 122, 48], [86, 128, 76], [40, 62, 40])
+        turtle: scheme([150, 120, 64], [70, 84, 60], [78, 60, 34])
       };
       buildDecor();
     }
@@ -1439,6 +1556,18 @@
           const dx = f.x - g.x, dy = f.y - g.y, d = Math.hypot(dx, dy) || 1;
           if (d < 150 * K) { ax += dx / d * 520 * K; ay += dy / d * 520 * K; }
         }
+        // keep clear of anything bigger than a mouthful, but only enough to slide
+        // away — the shoal must still follow the pond and its own cruising goal
+        for (let b = 0; b < bodies.length; b++) {
+          const o = bodies[b];
+          if (o.kind === "fish") continue;
+          const dx = f.x - o.x, dy = f.y - o.y, dd = Math.hypot(dx, dy) || 1, want = o.r * 1.05 + 14 * K;
+          if (dd < want) { const k = (1 - dd / want); ax += (dx / dd) * 110 * K * k; ay += (dy / dd) * 110 * K * k; }
+        }
+        // never let the shoal beach itself on the frame
+        const em = 40 * K;
+        if (f.x < em) ax += (em - f.x) * 0.6; else if (f.x > vw - em) ax -= (f.x - vw + em) * 0.6;
+        if (f.y < em) ay += (em - f.y) * 0.6; else if (f.y > vh - em) ay -= (f.y - vh + em) * 0.6;
         f.vx += ax * dt; f.vy += ay * dt;
         const sp = Math.hypot(f.vx, f.vy), mxs = 46 * K;
         if (sp > mxs) { f.vx *= mxs / sp; f.vy *= mxs / sp; }
@@ -1446,15 +1575,32 @@
         f.x = clamp(f.x, 4, vw - 4); f.y = clamp(f.y, 4, vh - 4);
       }
     }
+    // fry: the pond's food chain. A bright body cell, a dark eye, and a tail that
+    // wags opposite the turn, with a small wake so a shoal reads as a shoal.
     function drawFry() {
-      const col = pack(P.dark ? [208, 222, 230] : [74, 92, 104]);
+      const body = pack(P.dark ? [228, 240, 246] : [44, 60, 72]);
+      const bodyD = pack(P.dark ? [176, 196, 208] : [64, 82, 94]);
+      const eyeC = pack(P.dark ? [14, 18, 22] : [12, 14, 18]);
+      const tailC = pack(P.dark ? [214, 232, 240] : [72, 92, 104]);
+      const wakeC = pack(P.dark ? [180, 204, 216] : [104, 126, 138]);
       for (const f of fry) {
         if (f.gone > t) continue;
         const sp = Math.hypot(f.vx, f.vy) || 1, ux = f.vx / sp, uy = f.vy / sp;
-
-        const head = Math.abs(ux) > Math.abs(uy) * 1.3 ? (ux > 0 ? 62 : 60) : (uy > 0 ? 118 : 94);
-        put(head, col, f.x, f.y, 0.8);
-        put(183, col, f.x - ux * cw, f.y - uy * ch, 0.5);
+        // snap the fry to the cell grid and lay it out as three contiguous cells:
+        // head with the eye, body, and a tail that wags across the body line
+        const hc = Math.round(f.x / cw), hr = Math.round(f.y / ch);
+        const sx = Math.abs(ux) >= Math.abs(uy) ? (ux > 0 ? -1 : 1) : 0, sy = sx === 0 ? (uy > 0 ? -1 : 1) : 0;
+        const wag = Math.sin(t * 12 + f.ph) > 0 ? 1 : -1;
+        for (let j = 0; j < 3; j++) {
+          const cc = hc + sx * j, rr2 = hr + sy * j;
+          if (!j) put(111, eyeC, (cc + 0.5) * cw, (rr2 + 0.5) * ch, 0.66);
+          else if (j === 1) put(45, body, (cc + 0.5) * cw, (rr2 + 0.5) * ch, 0.95);
+          else put(64, bodyD, (cc + 0.5) * cw, (rr2 + 0.5) * ch, 0.8);
+        }
+        // tail flick, offset across the body so the fish has a direction
+        const tc = hc + sx * 3 + (sy ? wag : 0), tr = hr + sy * 3 + (sx ? wag : 0);
+        put(45, tailC, (tc + 0.5) * cw, (tr + 0.5) * ch, 0.72);
+        if (sp > 26 * K) put(126, wakeC, f.x - ux * cw * 2.4, f.y - uy * ch * 2.3, 0.26);
       }
     }
 
@@ -1487,48 +1633,52 @@
         if (d.x < -60 || d.x > vw + 60 || d.y < -60 || d.y > vh + 60) { d.st = "away"; d.until = t + rr(28, 55); }
       }
     }
+    // dragonfly seen from above: a big-eyed head, a stubby thorax, four long glassy
+    // wings held out level, and a long tapered abdomen. At this size only the
+    // silhouette survives, so the wings are layered as solid blades: a pale core
+    // inside a dimmer trailing edge, which reads as a wing rather than a speck.
+    function dragonParts(fp) {
+      const dk = P.dark;
+      const wingA = dk ? [206, 234, 246] : [140, 182, 206];
+      const wingB = dk ? [150, 196, 220] : [104, 152, 178];
+      const wingE = dk ? [104, 156, 186] : [74, 118, 146];
+      const bodyC = dk ? [44, 196, 210] : [16, 116, 140];
+      const bodyD = dk ? [22, 138, 158] : [10, 78, 100];
+      const headC = dk ? [86, 230, 214] : [30, 148, 132];
+      const eyeC  = dk ? [12, 20, 26] : [10, 16, 20];
+      const eyeH  = dk ? [168, 240, 240] : [112, 192, 198];
+      const p = [];
+      const open = 0.35 + 0.65 * fp, spread = 0.78 + 0.42 * open;
+      for (const sg of [-1, 1]) {
+        // fore wing and hind wing, each a bar with a darker trailing edge
+        p.push({ u: 0.72, v: sg * 1.5 * spread, ru: 1.14, rv: 0.42, col: wingA, rot: sg * (0.16 + 0.16 * open) });
+        p.push({ u: 0.66, v: sg * 2.12 * spread, ru: 1.02, rv: 0.34, col: wingB, rot: sg * (0.28 + 0.2 * open) });
+        p.push({ u: 0.16, v: sg * 1.8 * spread, ru: 0.9, rv: 0.3, col: wingE, rot: sg * (0.1 + 0.26 * open) });
+      }
+      // abdomen: five tapering segments, banded light and dark
+      for (let j = 0; j < 5; j++) {
+        p.push({ u: -0.5 - j * 0.52, v: 0, ru: 0.36 - j * 0.045, rv: 0.21 - j * 0.024, col: j % 2 ? bodyC : bodyD });
+      }
+      p.push({ u: 1.0, v: 0, ru: 0.52, rv: 0.46, col: bodyD });
+      p.push({ u: 1.92, v: 0, ru: 0.54, rv: 0.52, col: headC });
+      p.push(
+        { u: 2.16, v: -0.54, ru: 0.4, rv: 0.4, col: eyeC },
+        { u: 2.16, v: 0.54, ru: 0.4, rv: 0.4, col: eyeC },
+        { u: 2.26, v: -0.48, ru: 0.18, rv: 0.18, col: eyeH },
+        { u: 2.26, v: 0.48, ru: 0.18, rv: 0.18, col: eyeH }
+      );
+      return p;
+    }
     function drawDragon() {
       const d = dragon;
       if (!d || d.st === "away") return;
-      const flying = d.st !== "rest", fl = Math.floor(d.flap) & 1;
-
-      const bodyC  = P.dark ? [32, 210, 230] : [8,  120, 148];
-      const bodyDk  = P.dark ? [12,  90, 108] : [4,   56,  80];
-      const headC  = P.dark ? [20, 240, 210] : [10, 148, 128];
-      const wingC  = P.dark ? [200, 240, 255] : [120, 180, 210];
-      const wingVn = P.dark ? [160, 220, 240] : [ 90, 150, 180];
-      const eyeC   = [32, 32, 32];
-
-      const parts = [
-
-        { u: 2.1, v: -0.55, ru: 0.35, rv: 0.35, col: eyeC,   eye: true },
-        { u: 2.1, v:  0.55, ru: 0.35, rv: 0.35, col: eyeC,   eye: true },
-
-        { u: 1.9, v: 0,     ru: 0.65, rv: 0.60, col: headC },
-
-        { u: 0.9, v: 0,     ru: 0.80, rv: 0.72, col: bodyC },
-
-        { u: -0.3, v: 0,    ru: 0.65, rv: 0.52, col: bodyC  },
-        { u: -1.4, v: 0,    ru: 0.52, rv: 0.38, col: bodyDk },
-        { u: -2.3, v: 0,    ru: 0.38, rv: 0.26, col: bodyDk },
-        { u: -3.0, v: 0,    ru: 0.24, rv: 0.18, col: bodyDk },
-
-        { u: 0.65, v: -1.35, ru: 1.15, rv: 0.28, col: wingC,  rot:  0.18 },
-        { u: 0.65, v:  1.35, ru: 1.15, rv: 0.28, col: wingC,  rot: -0.18 },
-
-        { u: 0.1, v: -1.1, ru: 0.9, rv: 0.22,  col: wingVn, rot:  0.22 },
-        { u: 0.1, v:  1.1, ru: 0.9, rv: 0.22,  col: wingVn, rot: -0.22 },
-      ];
-
-      if (flying && fl) {
-        parts[8].rv  = 0.11; parts[9].rv  = 0.11;
-        parts[10].rv = 0.09; parts[11].rv = 0.09;
-      }
-      const a = 3.6 * K;
-
-      paintCritter(parts, d.x + 3, d.y + 4, d.a, a, 0.85, true);
-
-      paintCritter(parts, d.x, d.y, d.a, a, 1, false);
+      const flying = d.st !== "rest";
+      const fp = flying ? 0.5 + 0.5 * Math.sin(d.flap * 1.6) : 0.15 + 0.1 * Math.sin(t * 1.2);
+      const parts = dragonParts(fp), a = 6.6 * K;
+      paintCritter(parts, d.x + 3, d.y + 5, d.a, a, 0.8, true, 6.6);
+      paintCritter(parts, d.x, d.y - (flying ? 2.4 * K * Math.sin(d.flap * 0.5) : 0), d.a, a, 1, false, 6.6, P.dark ? [5, 26, 30] : [16, 62, 74]);
+      // speck of spray where its wings cut the surface
+      if (flying && Math.sin(d.flap * 0.5) < -0.9) put(39, pack(dayNight([214, 240, 246], [120, 150, 164])), d.x, d.y + ch, 0.3);
     }
 
     function drawMoon() {
@@ -1612,7 +1762,7 @@
     }
 
     // ---------- extra life: heron, ducklings, striders, koi leap, lanterns ----------
-    let heron = null, ducklings = [], striders = [], stridHome = null, leap = null, lanterns = [], nextLeap = 22, nextLantern = 4;
+    let heron = null, ducklings = [], striders = [], stridHome = null, leap = null, lanterns = [], nextLeap = 14, nextLantern = 4;
     const inBoxes = (x, y, m) => lastBoxes.some(b => x > b.left - m && x < b.right + m && y > b.top - m && y < b.bottom + m);
     const dayNight = (d, l) => pack(P.dark ? d : l);
     const spray = (x, y, n, far) => { for (let j = 0; j < n; j++) { const a = rnd() * 6.28, d = rr(0.4, 1) * far * K; drops.push({ x0: x, y0: y, x1: x + Math.cos(a) * d, y1: y + Math.sin(a) * d * 0.8, born: t + j * 0.02, dur: rr(0.3, 0.5), k: K }); } };
@@ -1623,7 +1773,7 @@
       if (striders.length !== want) {
         striders.length = 0; stridHome = null;
         const hx = rr(0.15, 0.85) * vw, hy = rr(0.15, 0.85) * vh;
-        for (let i = 0; i < want; i++) striders.push({ x: hx + rr(-50, 50) * K, y: hy + rr(-40, 40) * K, vx: 0, vy: 0, rest: rr(0.2, 2), ring: 0 });
+        for (let i = 0; i < want; i++) striders.push({ x: hx + rr(-50, 50) * K, y: hy + rr(-40, 40) * K, vx: 0, vy: 0, a: rnd() * 6.28, rest: rr(0.2, 2), ring: 0 });
       }
       if (!striders.length) return;
       if (!stridHome || t > stridHome.until) stridHome = { x: rr(0.12, 0.88) * vw, y: rr(0.12, 0.88) * vh, until: t + rr(25, 45) };
@@ -1632,31 +1782,78 @@
         if (s.rest <= 0) {
           const hd = Math.hypot(stridHome.x - s.x, stridHome.y - s.y);
           const a = hd > 90 * K ? Math.atan2(stridHome.y - s.y, stridHome.x - s.x) + rr(-1.2, 1.2) : rnd() * 6.28, sp = rr(26, 44) * K;
-          s.vx = Math.cos(a) * sp; s.vy = Math.sin(a) * sp; s.rest = rr(0.7, 2.4);
+          s.vx = Math.cos(a) * sp; s.vy = Math.sin(a) * sp; s.a = a; s.rest = rr(0.7, 2.4);
           rings.push({ x: s.x, y: s.y, born: t, k: K * 0.4, small: true, tiny: true });
         }
         const dec = Math.exp(-3.2 * dt); s.vx *= dec; s.vy *= dec;
         s.x += s.vx * dt; s.y += s.vy * dt;
         if (inBoxes(s.x, s.y, 8 * K) || s.x < 6 || s.x > vw - 6 || s.y < 6 || s.y > vh - 6) { s.x -= s.vx * dt * 2; s.y -= s.vy * dt * 2; s.vx *= -1; s.vy *= -1; }
+        // a strider skates on open water: it slides off any lily pad it meets
+        for (const p of pads) { const pp = padPos(p); const dd = Math.hypot(pp.x - s.x, pp.y - s.y); if (dd < pp.R + 6 * K) { const ax = (s.x - pp.x) / (dd || 1), ay = (s.y - pp.y) / (dd || 1); s.x = pp.x + ax * (pp.R + 6 * K); s.y = pp.y + ay * (pp.R + 6 * K); s.vx += ax * 30 * K; s.vy += ay * 30 * K; s.rest = Math.max(s.rest, 0.3); } }
         s.ring -= dt;
         if (s.ring <= 0 && Math.hypot(s.vx, s.vy) > 8 * K) { s.ring = 0.28; rings.push({ x: s.x, y: s.y, born: t, k: K * 0.3, small: true, tiny: true }); }
       }
     }
+    // water striders: a slim dark body laid along the surface with four long legs
+    // dimpling the water in an X, and a soft shadow underneath. The dimples are the
+    // giveaway — a strider is read by the ring of light around each foot.
     function drawStriders() {
-      const c = dayNight([226, 232, 214], [58, 70, 58]);
-      for (const s of striders) { put(46, c, s.x + cw * 0.5, s.y + ch * 0.45, 0.22); put(120, c, s.x, s.y, 0.9); }
+      const body = dayNight([28, 36, 30], [16, 24, 20]);
+      const legC = dayNight([214, 224, 200], [132, 150, 132]);
+      const glint = dayNight([248, 252, 236], [206, 222, 204]);
+      for (const s of striders) {
+        const ca = Math.cos(s.a || 0), sa = Math.sin(s.a || 0);
+        const bx = s.x + cw * 0.5, by = s.y + ch * 0.45;
+        // the ripple ring the middle and hind legs dent into the surface film
+        for (const o of [-1, 1]) {
+          put(46, pack(glint), bx + ca * o * cw * 0.9, by + sa * o * ch * 0.75, 0.6);
+          put(46, pack(glint), bx - sa * o * cw * 0.95, by + ca * o * ch * 0.8, 0.6);
+        }
+        // four legs splayed just off the body, so the animal reads as a spider on
+        // the water rather than a floating speck
+        for (const [su, sv] of [[0.9, 0.55], [0.1, 0.75], [-0.9, 0.6], [0.9, -0.55], [0.1, -0.75], [-0.9, -0.6]]) {
+          const fx = bx + ca * su * cw * 0.72 - sa * sv * ch * 0.55;
+          const fy = by + sa * su * cw * 0.72 + ca * sv * ch * 0.55;
+          put(lineGlyph(fx - bx, fy - by).charCodeAt(0), pack(legC), (bx + fx) * 0.5, (by + fy) * 0.5, 0.55);
+        }
+        // slim body, laid across the direction of travel
+        put(111, pack(body), bx, by, 0.9);
+        put(64, pack(body), bx - sa * cw * 0.6, by + ca * ch * 0.5, 0.45);
+        put(64, pack(body), bx + sa * cw * 0.6, by - ca * ch * 0.5, 0.45);
+      }
     }
 
     // ducklings: a little line following the duck
-    function ducklingParts() {
-      const b = [250, 204, 72], h = [255, 226, 112], w = [226, 164, 50], k = [16, 16, 14];
-      return [
-        { u: 2.5, v: -0.45, ru: 0.2, rv: 0.2, col: k, eye: true }, { u: 2.5, v: 0.45, ru: 0.2, rv: 0.2, col: k, eye: true },
-        { u: 3.5, v: 0, ru: 0.6, rv: 0.4, col: [240, 130, 40] },
-        { u: 2.3, v: 0, ru: 1.05, rv: 1.0, col: h },
-        { u: -0.2, v: -0.75, ru: 1.0, rv: 0.5, col: w }, { u: -0.2, v: 0.75, ru: 1.0, rv: 0.5, col: w },
-        { u: 0, v: 0, ru: 1.7, rv: 1.4, col: b }
+    // a duckling: a fluffy chick with a pale face, a dark cap and back stripe (the
+    // mallard chick pattern), an orange bill and beady eyes. At six or seven cells
+    // across only strong value contrast survives, so the head is cream against the
+    // golden body and the cap and back are dark brown.
+    function ducklingParts(chirp) {
+      const dk = P.dark;
+      const cap   = dk ? [96, 68, 30]   : [86, 60, 26];
+      const backC = dk ? [150, 108, 40] : [132, 94, 34];
+      const body  = dk ? [246, 198, 78] : [226, 176, 58];
+      const face  = dk ? [255, 236, 168] : [242, 220, 146];
+      const bill  = dk ? [246, 138, 40] : [222, 120, 30];
+      const eye   = [10, 10, 8];
+      const p = [
+        // bill off the front of the face
+        { u: 3.5, v: 0, ru: 0.54, rv: 0.28 + 0.12 * chirp, col: bill },
+        // body, then a dark stripe over the back
+        { u: 0.0, v: 0, ru: 1.56, rv: 1.22, col: body },
+        { u: -0.62, v: 0, ru: 0.94, rv: 0.86, col: backC },
+        // pale face, big enough to hold the eyes and bill
+        { u: 2.26, v: 0, ru: 1.16, rv: 1.06, col: face },
+        // dark cap over the crown and nape
+        { u: 1.86, v: 0, ru: 0.94, rv: 1.0, col: cap },
+        { u: 1.5, v: 0, ru: 0.5, rv: 0.62, col: cap },
+        // beady eyes, set wide, separated from the bill by a cream cheek
+        { u: 2.78, v: -0.56, ru: 0.34, rv: 0.34, col: eye, eye: true },
+        { u: 2.78, v: 0.56, ru: 0.34, rv: 0.34, col: eye, eye: true },
+        // tail fuzz
+        { u: -1.72, v: 0.06, ru: 0.36, rv: 0.3, col: backC }
       ];
+      return p;
     }
     function stepDucklings(dt) {
       if (!duck) { ducklings.length = 0; return; }
@@ -1678,123 +1875,319 @@
     }
     function drawDucklings() {
       if (!ducklings.length) return;
-      const parts = ducklingParts(), a = 3.7 * K;
+      const a = 6.4 * K, ink = P.dark ? [74, 44, 8] : [104, 68, 20];
       ducklings.forEach((d, i) => {
-        const bob = Math.sin(t * 2.2 + i * 1.7) * 0.6;
+        const bob = Math.sin(t * 2.2 + i * 1.7) * 0.55;
+        const chirp = Math.max(0, Math.sin(t * 1.1 + i * 2.3) - 0.72) / 0.28;
+        const parts = ducklingParts(chirp);
         paintCritter(parts, d.x + 2, d.y + 3, d.a, a, 1, true);
-        paintCritter(parts, d.x, d.y + bob, d.a, a, 1, false);
+        paintCritter(parts, d.x, d.y + bob, d.a, a, 1, false, 4.4, ink);
+        // a faint chevron of wake behind each chick
+        if (d.wk > 0.28) {
+          const wc = P.dark ? pack(mixC(P.white, P.water, 0.66)) : pack(mixC(P.ink, P.water, 0.5));
+          for (const sgn of [-1, 1]) put(lineGlyph(-Math.sin(d.a) * sgn * 3, Math.cos(d.a) * sgn * 3).charCodeAt(0), wc, d.x - Math.cos(d.a) * 9 * K, d.y - Math.sin(d.a) * 9 * K + sgn * 2.5 * K, 0.26);
+        }
       });
     }
 
-    // heron: lands at the edge, stalks a fish, strikes, scatters the pond
-    const HA = () => 9.5 * K, IDLE = 0.3;
+    // ---------- turtle: a water turtle seen from above ----------
+    // The fish body-plan makes a turtle read as a lumpy koi, so the turtle gets its
+    // own sprite: a domed carapace with a scute grid, a head on a short neck, four
+    // paddles that scull, and a pointed tail.
+    function turtleParts(scull) {
+      const dk = P.dark;
+      // a pond turtle seen from above: dark rim, olive shell, pale dome highlight
+      // and a bright keel down the spine; a green head on a short neck, four paddles
+      const rimC   = dk ? [46, 56, 34]    : [36, 44, 26];
+      const shell  = dk ? [116, 126, 66]  : [96, 106, 54];
+      const shellL = dk ? [178, 182, 108] : [150, 154, 90];
+      const keel   = dk ? [240, 226, 146] : [206, 190, 116];
+      const hide   = dk ? [96, 122, 72]   : [74, 98, 56];
+      const hideD  = dk ? [62, 80, 48]    : [46, 62, 36];
+      const eyeC = [8, 10, 8], eyeW = [246, 244, 216];
+      const p = [];
+      // paddles: front pair sweeps wide with the scull, back pair trails
+      p.push(
+        { u: 1.16, v: -1.5, ru: 0.8, rv: 0.42, col: hide, rot: -0.42 + 0.2 * scull },
+        { u: 1.16, v: 1.5, ru: 0.8, rv: 0.42, col: hide, rot: 0.42 - 0.2 * scull },
+        { u: -1.3, v: -1.12, ru: 0.6, rv: 0.36, col: hideD, rot: -0.42 },
+        { u: -1.3, v: 1.12, ru: 0.6, rv: 0.36, col: hideD, rot: 0.42 }
+      );
+      p.push({ u: -2.2, v: 0, ru: 0.5, rv: 0.24, col: hideD });
+      // carapace, ring by ring, so the dome reads at a glance
+      p.push(
+        { u: 0.06, v: 0, ru: 1.86, rv: 1.5, col: rimC },
+        { u: 0.06, v: 0, ru: 1.5, rv: 1.16, col: shell },
+        { u: 0.16, v: 0, ru: 0.96, rv: 0.62, col: shellL },
+        { u: 0.02, v: 0, ru: 1.3, rv: 0.16, col: keel }
+      );
+      // neck and head past the front rim, with pale eyes on top
+      p.push(
+        { u: 1.92, v: 0, ru: 0.5, rv: 0.4, col: hideD },
+        { u: 2.42, v: 0, ru: 0.5, rv: 0.46, col: hide },
+        { u: 2.86, v: 0, ru: 0.34, rv: 0.3, col: hideD },
+        { u: 2.44, v: -0.42, ru: 0.18, rv: 0.18, col: eyeW },
+        { u: 2.44, v: 0.42, ru: 0.18, rv: 0.18, col: eyeW },
+        { u: 2.46, v: -0.42, ru: 0.11, rv: 0.11, col: eyeC, eye: true },
+        { u: 2.46, v: 0.42, ru: 0.11, rv: 0.11, col: eyeC, eye: true }
+      );
+      return p;
+    }
+    function drawTurtles() {
+      const ink = P.dark ? [20, 26, 14] : [48, 44, 28];
+      for (const f of fish) {
+        if (f.species !== "turtle" || !(f.seen > 0)) continue;
+        // the sprite spans u -2.6..3.4, so a = length/6 sizes it to the body; it is
+        // anchored on the shell, about 45% of the way back from the nose
+        const L = f.L0 * K, a = L * 0.138, back = L * 0.46;
+        const cx = headX(f) - Math.cos(f.a) * back, cy = headY(f) - Math.sin(f.a) * back;
+        const scull = Math.sin(f.phase * 0.8) * (0.35 + 0.65 * f.beat);
+        const parts = turtleParts(scull);
+        const lift = f.rise * 2.4 * K;
+        paintCritter(parts, cx + 3, cy + 4 + lift, f.a, a, f.seen, true, 3.4);
+        paintCritter(parts, cx, cy - lift * 0.2, f.a, a, f.seen, false, 3.4, ink);
+      }
+    }
+
+    // heron: a heron standing at the water's edge, seen from the side and a little
+    // from above. The neck is the whole silhouette, so it is drawn as a real S that
+    // lifts the head clear of the body; `ext` thrusts the head forward and down for
+    // the strike (0 folded, 1 fully extended), `spread` opens the wings for flight.
+    const HA = () => 10.2 * K, IDLE = 0.26;
     function heronParts(ext, spread, flap) {
-      const body = P.dark ? [152, 166, 182] : [116, 130, 146], wing = P.dark ? [118, 132, 150] : [88, 102, 120], neck = P.dark ? [230, 233, 236] : [196, 201, 206], hu = 2.3 + ext * 6.6;
-      const p = [
-        { u: hu + 0.95, v: 0, ru: 0.9, rv: 0.16, col: [232, 176, 52] },
-        { u: hu + 0.2, v: -0.27, ru: 0.1, rv: 0.1, col: [16, 16, 14], eye: true }, { u: hu + 0.2, v: 0.27, ru: 0.1, rv: 0.1, col: [16, 16, 14], eye: true },
-        { u: hu, v: 0, ru: 0.5, rv: 0.38, col: neck },
-        { u: hu - 0.5, v: 0, ru: 0.35, rv: 0.5, col: [40, 46, 58] }
-      ];
-      for (let i = 0; i < 5; i++) p.push({ u: lerp(hu - 0.8, 1.7, i / 4), v: Math.sin(i / 4 * Math.PI) * 0.7 * (1 - ext), ru: 0.38, rv: 0.34, col: neck });
-      if (spread < 0.05) { p.push({ u: -0.3, v: -0.7, ru: 1.7, rv: 0.55, col: wing }, { u: -0.3, v: 0.7, ru: 1.7, rv: 0.55, col: wing }); }
-      p.push({ u: 0, v: 0, ru: 1.9, rv: 1.15, col: body }, { u: -2.3, v: 0, ru: 1.0, rv: 0.45, col: wing });
-      if (spread >= 0.05) {
-        const fl = 0.8 + 0.2 * Math.sin(flap), w = 0.8 + 2.2 * spread * fl;
-        p.push({ u: -3.0, v: 0, ru: 1.3, rv: 0.08, col: wing });
-        p.push({ u: -0.4, v: -w, ru: 1.3, rv: 0.5 + 2.2 * spread * fl, col: wing }, { u: -0.4, v: w, ru: 1.3, rv: 0.5 + 2.2 * spread * fl, col: wing });
+      const dk = P.dark;
+      const body  = dk ? [146, 156, 170] : [112, 122, 136];
+      const wing  = dk ? [112, 122, 138] : [86, 96, 110];
+      const wingR = dk ? [190, 198, 208] : [156, 164, 176];
+      const neck  = dk ? [240, 242, 244] : [214, 216, 218];
+      const bill  = dk ? [248, 190, 66]  : [228, 166, 42];
+      const billD = dk ? [206, 146, 34]  : [188, 128, 26];
+      const leg   = dk ? [66, 62, 58]    : [50, 46, 42];
+      const eye   = [8, 8, 8];
+      // head position: tall over the body when standing, thrown forward and low on a strike
+      const flying = spread > 0.35;
+      const hu = flying ? lerp(2.0, 2.5, spread) : lerp(3.05, 7.5, ext);
+      const hv = flying ? lerp(-2.0, -1.2, spread) : lerp(-2.35, -0.45, ext);
+      const p = [];
+      // bill: a spear off the front of the head, angled with the strike
+      p.push(
+        { u: hu + 1.02, v: hv + 0.1, ru: 0.72, rv: 0.1, col: billD, rot: flying ? 0 : -0.1 },
+        { u: hu + 0.62, v: hv + 0.02, ru: 0.36, rv: 0.13, col: bill },
+        { u: hu, v: hv, ru: 0.44, rv: 0.4, col: neck },
+        { u: hu + 0.12, v: hv - 0.26, ru: 0.14, rv: 0.14, col: eye, eye: true },
+        { u: hu + 0.12, v: hv + 0.26, ru: 0.14, rv: 0.14, col: eye, eye: true },
+        // black plumes off the back of the head
+        { u: hu - 0.46, v: hv + 0.04, ru: 0.34, rv: 0.18, col: dk ? [26, 30, 38] : [42, 46, 56], rot: 0.2 }
+      );
+      // the neck: shoulder (0.7, -0.5) curving out to the head, drawn as a chain of
+      // beads so it bends with `ext` instead of turning into a straight pole
+      const beads = 7, s0u = 0.62, s0v = -0.55;
+      for (let i = 1; i <= beads; i++) {
+        const u = i / beads;
+        const e = u * u * (3 - 2 * u);
+        const bu = lerp(s0u, hu - 0.16, e) - Math.sin(u * Math.PI) * 0.28;
+        const bv = lerp(s0v, hv + 0.16, e) - Math.sin(u * Math.PI) * 0.5 * (1 - Math.abs(ext - 0.5) * 1.2);
+        const r = lerp(0.3, 0.21, u);
+        p.push({ u: bu, v: bv, ru: r, rv: r, col: mixC(neck, body, 0.12 + 0.2 * (1 - u)) });
+      }
+      p.push(
+        // folded wings and the long primaries trailing off the stern
+        { u: -0.3, v: -0.72, ru: 1.32, rv: 0.4, col: wing, rot: 0.1 },
+        { u: -0.3, v: 0.62, ru: 1.16, rv: 0.34, col: wing, rot: -0.1 },
+        { u: -1.6, v: -0.44, ru: 0.9, rv: 0.26, col: wingR, rot: 0.14 },
+        { u: -1.6, v: 0.3, ru: 0.8, rv: 0.22, col: wingR, rot: -0.12 },
+        // body and tail
+        { u: 0.05, v: 0, ru: 1.74, rv: 1.0, col: body },
+        { u: 0.78, v: -0.1, ru: 0.6, rv: 0.7, col: mixC(body, neck, 0.3) },
+        { u: -2.25, v: 0, ru: 0.66, rv: 0.26, col: wingR }
+      );
+      if (!flying) {
+        // two thin legs straight down into the water
+        p.push({ u: -0.52, v: -0.28, ru: 0.9, rv: 0.075, col: leg }, { u: -0.52, v: 0.28, ru: 0.9, rv: 0.075, col: leg });
+        p.push({ u: 0.42, v: -0.22, ru: 0.52, rv: 0.065, col: leg }, { u: 0.42, v: 0.22, ru: 0.52, rv: 0.065, col: leg });
+      } else {
+        // in flight the legs trail straight back and the neck folds onto the shoulders
+        p.push({ u: -1.75, v: -0.1, ru: 0.95, rv: 0.1, col: leg }, { u: -1.75, v: 0.1, ru: 0.95, rv: 0.1, col: leg });
+        // arched wings: three joints so the beat reads as a bend, not a plank
+        const beat = Math.sin(flap), up = beat * 0.9;
+        for (const side of [-1, 1]) {
+          p.push({ u: 0.5, v: side * (0.9 + 0.3 * spread), ru: 0.62, rv: 0.34 + 0.9 * spread, col: wing, rot: side * (0.1 + 0.22 * up) });
+          p.push({ u: -0.1, v: side * (1.7 + 0.6 * spread), ru: 1.0, rv: 0.42 + 2.0 * spread, col: wing, rot: side * (0.24 - 0.3 * up) });
+          p.push({ u: -0.85, v: side * (2.25 + 0.95 * spread), ru: 1.05, rv: 0.3 + 2.1 * spread, col: wingR, rot: side * (0.42 - 0.34 * up) });
+          p.push({ u: -1.6, v: side * (2.5 + 1.15 * spread), ru: 0.8, rv: 0.16 + 1.3 * spread, col: wingR, rot: side * (0.6 - 0.34 * up) });
+        }
       }
       return p;
     }
-    const heronTip = h => (2.3 + h.ext * 6.6 + 1.85) * HA();
+    const heronTip = h => (Math.hypot(3.05 + h.ext * 4.45, -2.35 + h.ext * 1.9) + 1.7) * HA();
+    // pick the next fish to hunt: fry first (they are what a heron actually catches),
+    // then a koi small enough to matter, preferring prey in front of it
     function heronTarget() {
       const h = heron, n = count(), c = [];
-      for (let i = 0; i < n; i++) { const f = fish[i]; if (f.seen > 0.5 && f.species !== "turtle" && !f.air) c.push({ f, x: headX(f), y: headY(f) }); }
-      for (const fr of fry) if (!(fr.gone > t)) c.push({ fr, x: fr.x, y: fr.y });
-      let best = null, bd = 320 * K;
+      for (const fr of fry) if (!(fr.gone > t)) c.push({ fr, x: fr.x, y: fr.y, w: 1.35 });
+      for (let i = 0; i < n; i++) {
+        const f = fish[i];
+        if (!(f.seen > 0.5) || f.species === "turtle" || f.air || f.air) continue;
+        c.push({ f, x: headX(f), y: headY(f), w: 1 });
+      }
       const sa = h.spot ? h.spot.a : h.a;
+      let best = null, bd = 400 * K;
       for (const o of c) {
         const d = Math.hypot(o.x - h.x, o.y - h.y);
-        if (o.x < 40 || o.x > vw - 40 || o.y < 40 || o.y > vh - 40) continue;
+        if (o.x < 30 || o.x > vw - 30 || o.y < 30 || o.y > vh - 30) continue;
         const da = Math.atan2(Math.sin(Math.atan2(o.y - h.y, o.x - h.x) - sa), Math.cos(Math.atan2(o.y - h.y, o.x - h.x) - sa));
-        if (Math.abs(da) > 1.0) continue;
-        if (d < bd && d > 30 * K) { bd = d; best = o; }
+        const front = Math.abs(da) < 1.15 ? 1 : 0.35;
+        const score = d / (o.w * front);
+        if (score < bd && d > 22 * K) { bd = score; best = o; }
       }
       return best;
     }
+    // the heron: flies to an edge, stands with the neck folded, stalks anything close
+    // enough, strikes, then either eats (fry) or scatters the pond (koi), and finally
+    // flies off across it. Timings follow the pond's design: 40-70 s at the edge over
+    // 1-3 strikes, a caught fry held for a moment and back 40-70 s later.
+    function holdFry(fr) {
+      const h = heron;
+      if (!h) return;
+      fr.gone = t + rr(40, 70);
+      h.mouth = { x: fr.x, y: fr.y };
+      h.hold = t + 2.4;
+    }
     function stepHeron(dt) {
       if (!Qn().fx) { heron = null; return; }
-      const h = heron || (heron = { st: "away", until: t + rr(20, 40), x: 0, y: 0, a: 0, spread: 0, ext: 0, flap: 0, strikes: 0, max: 1, foot: 0, hold: 0, tgt: null, standUntil: 0, leaveAt: 0, leaveT: 0, sT: 0, struck: false, spot: null });
+      const h = heron || (heron = { st: "away", until: t + rr(14, 30), x: 0, y: 0, a: 0, spread: 0, ext: 0, flap: 0, strikes: 0, max: 1, foot: 0, hold: 0, tgt: null, standUntil: 0, leaveAt: 0, leaveT: 0, sT: 0, struck: false, spot: null, mouth: null, pause: 0 });
       const a = HA(), dx = Math.cos(h.a), dy = Math.sin(h.a);
-      h.flap += dt * 10;
+      h.flap += dt * 11;
       if (h.st === "away") {
         h.spread = 0; h.ext = 0;
         if (t < h.until) return;
-        for (let tries = 0; tries < 8; tries++) {
+        for (let tries = 0; tries < 10; tries++) {
           const e = (rnd() * 4) | 0, f = rr(0.15, 0.85), inset = 42 * K;
           const sp = e === 0 ? { x: inset, y: f * vh, a: 0 } : e === 1 ? { x: vw - inset, y: f * vh, a: Math.PI } : e === 2 ? { x: f * vw, y: inset, a: Math.PI / 2 } : { x: f * vw, y: vh - inset, a: -Math.PI / 2 };
           if (inBoxes(sp.x, sp.y, 110 * K)) continue;
-          h.spot = sp; h.a = sp.a; h.x = sp.x - Math.cos(sp.a) * 230 * K; h.y = sp.y - Math.sin(sp.a) * 230 * K;
-          h.st = "fly"; h.spread = 1; h.strikes = 0; h.max = 1 + ((rnd() * 3) | 0); h.leaveAt = t + rr(40, 70); h.tgt = null;
+          if (bodies.some(b => b.kind !== "heron" && Math.hypot(b.x - sp.x, b.y - sp.y) < b.r + 5.2 * K + 26 * K)) continue;
+          // a heron stands in open water: never on the floating garden, nor on its blossoms
+          if (pads.some(p => { const pp = padPos(p); return Math.hypot(pp.x - sp.x, pp.y - sp.y) < pp.R * 1.9 + 46 * K; })) continue;
+          h.spot = sp; h.a = sp.a; h.x = sp.x - Math.cos(sp.a) * 250 * K; h.y = sp.y - Math.sin(sp.a) * 250 * K;
+          h.st = "fly"; h.spread = 1; h.strikes = 0; h.max = 1 + ((rnd() * 3) | 0); h.leaveAt = t + rr(40, 70); h.tgt = null; h.mouth = null;
           return;
         }
         h.until = t + 8;
       } else if (h.st === "fly") {
-        const d = Math.hypot(h.spot.x - h.x, h.spot.y - h.y), sp = Math.min(150 * K, 30 * K + d * 1.6);
-        h.x += dx * sp * dt; h.y += dy * sp * dt; h.spread = sstep(0, 70 * K, d);
-        if (d < 3 * K) { h.x = h.spot.x; h.y = h.spot.y; h.spread = 0; h.ext = 0; h.st = "stand"; h.standUntil = t + rr(3, 6); rings.push({ x: h.x + dx * a * 0.4, y: h.y + dy * a * 0.4, born: t, k: K * 0.5, small: true }); }
+        const d = Math.hypot(h.spot.x - h.x, h.spot.y - h.y), sp = Math.min(160 * K, 40 * K + d * 1.8);
+        h.x += dx * sp * dt; h.y += dy * sp * dt;
+        h.spread = sstep(0, 70 * K, d);
+        if (d < 3 * K) {
+          h.x = h.spot.x; h.y = h.spot.y; h.spread = 0; h.ext = 0; h.st = "stand"; h.standUntil = t + rr(2.4, 4.5);
+          rings.push({ x: h.x + dx * a * 0.5, y: h.y + dy * a * 0.5, born: t, k: K * 0.7, small: false });
+          stamp(h.x + dx * a * 0.5, h.y + dy * a * 0.5, 2, 0.5);
+          spray(h.x + dx * a * 0.6, h.y + dy * a * 0.6, 5, 18);
+        }
       } else if (h.st === "stand") {
         h.ext += (IDLE - h.ext) * Math.min(1, dt * 4);
+        h.x = lerp(h.x, h.spot.x, Math.min(1, dt * 2));
+        h.y = lerp(h.y, h.spot.y, Math.min(1, dt * 2));
         h.foot -= dt;
-        if (h.foot <= 0) { h.foot = rr(2.2, 3.4); rings.push({ x: h.x + dx * a * 0.5 - dy * a * 0.4, y: h.y + dy * a * 0.5 + dx * a * 0.4, born: t, k: K * 0.35, small: true, tiny: true }); }
+        if (h.foot <= 0) { h.foot = rr(2.4, 3.6); rings.push({ x: h.x + dx * a * 0.55 - dy * a * 0.45, y: h.y + dy * a * 0.55 + dx * a * 0.45, born: t, k: K * 0.3, small: true, tiny: true }); }
         if (t > h.standUntil) {
-          if (h.strikes >= h.max || t > h.leaveAt) { h.st = "leave"; h.leaveT = t; }
-          else { h.tgt = heronTarget(); if (h.tgt) { h.st = "stalk"; h.stalkUntil = t + 9; } else h.standUntil = t + rr(2, 4); }
+          // it stays its whole visit (40–70 s) even once its strikes are spent: it
+          // just stands and preens, which is what a real heron does between darts
+          if (t > h.leaveAt) { h.st = "leave"; h.leaveT = t; h.mouth = null; }
+          else if (h.strikes < h.max) {
+            h.tgt = heronTarget();
+            if (h.tgt) { h.st = "stalk"; h.stalkUntil = Math.min(t + 11, h.leaveAt); h.pause = 0; }
+            else h.standUntil = t + rr(2, 4);
+          } else h.standUntil = t + rr(2.5, 5);
         }
       } else if (h.st === "stalk") {
-        const o = h.tgt, tx = o.f ? headX(o.f) : o.fr.x, ty = o.f ? headY(o.f) : o.fr.y, d = Math.hypot(tx - h.x, ty - h.y);
+        const o = h.tgt, tx = o.f ? headX(o.f) : o.fr.x, ty = o.f ? headY(o.f) : o.fr.y;
+        const d = Math.hypot(tx - h.x, ty - h.y);
         const gone = (o.f && (o.f.seen < 0.5 || o.f.air)) || (o.fr && o.fr.gone > t);
-        if (gone || tx < 30 || tx > vw - 30 || ty < 30 || ty > vh - 30 || d > 360 * K || t > h.stalkUntil || inBoxes(h.x + dx * 30 * K, h.y + dy * 30 * K, 30 * K)) { h.st = "stand"; h.standUntil = t + rr(2, 4); return; }
         const da = Math.atan2(Math.sin(Math.atan2(ty - h.y, tx - h.x) - h.a), Math.cos(Math.atan2(ty - h.y, tx - h.x) - h.a));
-        h.a += da * Math.min(1, dt * 1.6);
-        { const sd = Math.atan2(Math.sin(h.a - h.spot.a), Math.cos(h.a - h.spot.a)); if (Math.abs(sd) > 1.0) h.a = h.spot.a + Math.sign(sd) * 1.0; }
+        // a slow, deliberate approach: one step at a time, neck low, eyes on the prey
+        if (gone || tx < 26 || tx > vw - 26 || ty < 26 || ty > vh - 26 || d > 420 * K || t > h.stalkUntil || inBoxes(h.x + dx * 26 * K, h.y + dy * 26 * K, 26 * K)) {
+          h.st = "stand"; h.standUntil = t + rr(1.8, 3.4); return;
+        }
+        h.a += da * Math.min(1, dt * 1.9);
+        { const sd = Math.atan2(Math.sin(h.a - h.spot.a), Math.cos(h.a - h.spot.a)); if (Math.abs(sd) > 1.15) h.a = h.spot.a + Math.sign(sd) * 1.15; }
         h.ext += (IDLE - h.ext) * Math.min(1, dt * 4);
-        if (d > 8.4 * a) { h.x += dx * 8 * K * dt; h.y += dy * 8 * K * dt; }
-        h.foot -= dt;
-        if (h.foot <= 0) { h.foot = 0.9; rings.push({ x: h.x + dx * a * 0.5, y: h.y + dy * a * 0.5, born: t, k: K * 0.4, small: true, tiny: true }); }
-        if (d <= 8.6 * a && Math.abs(da) < 0.25) { h.st = "strike"; h.sT = 0; h.struck = false; }
+        h.pause -= dt;
+        if (d > 7.2 * a && h.pause <= 0) {
+          // creep: alternate a step and a freeze, which reads as stalking
+          const nxp = h.x + dx * 11 * K * dt, nyp = h.y + dy * 11 * K * dt;
+          const blocked = pads.some(p => { const pp = padPos(p); return Math.hypot(pp.x - nxp, pp.y - nyp) < pp.R + 40 * K; });
+          if (!blocked) { h.x = nxp; h.y = nyp; }
+          h.foot -= dt;
+          if (h.foot <= 0) { h.foot = rr(0.5, 0.9); h.pause = rr(0.35, 0.8); rings.push({ x: h.x + dx * a * 0.55, y: h.y + dy * a * 0.55, born: t, k: K * 0.32, small: true, tiny: true }); }
+        }
+        if (d <= 7.4 * a && Math.abs(da) < 0.3) { h.st = "strike"; h.sT = 0; h.struck = false; }
       } else if (h.st === "strike") {
         h.sT += dt;
-        h.ext = IDLE + (1 - IDLE) * (h.sT < 0.14 ? sstep(0, 0.14, h.sT) : h.sT < 0.26 ? 1 : 1 - sstep(0.26, 0.68, h.sT));
-        if (!h.struck && h.sT >= 0.14) {
+        // gather, lunge, then pull the head back — a readable three-beat strike
+        h.ext = h.sT < 0.16 ? IDLE + (1 - IDLE) * sstep(0, 0.16, h.sT) : h.sT < 0.3 ? 1 : 1 - sstep(0.3, 0.85, h.sT) * (1 - IDLE);
+        if (!h.struck && h.sT >= 0.16) {
           h.struck = true;
-          const tip = heronTip(h), tx = h.x + dx * tip, ty = h.y + dy * tip, reach = 300 * K;
-          rings.push({ x: tx, y: ty, born: t, k: K * 0.9, small: false }); stamp(tx, ty, 3, 0.8); spray(tx, ty, 9, 28);
-          for (let j = 0; j < 4; j++) bubbles.push({ x: tx + rr(-8, 8) * K, y: ty + rr(-6, 6) * K, born: t + j * 0.08 });
+          const tip = heronTip(h), tx = h.x + dx * tip, ty = h.y + dy * tip, reach = 320 * K;
+          rings.push({ x: tx, y: ty, born: t, k: K * 1.0, small: false });
+          rings.push({ x: tx, y: ty, born: t + 0.06, k: K * 0.55, small: true });
+          stamp(tx, ty, 3, 0.85);
+          spray(tx, ty, 10, 30);
+          for (let j = 0; j < 5; j++) bubbles.push({ x: tx + rr(-9, 9) * K, y: ty + rr(-6, 6) * K, born: t + j * 0.07 });
+          // dive: everything within reach flees, in a ring around the strike
           const n = count();
           for (let i = 0; i < n; i++) {
-            const f = fish[i], hx = headX(f), hy = headY(f), d = Math.hypot(hx - tx, hy - ty);
-            if (d < reach) { f.flee = Math.max(f.flee, 1 - d / reach * 0.7); f.fleeA = Math.atan2(hy - ty, hx - tx); }
+            const f = fish[i];
+            if (!(f.seen > 0.5) || f.air) continue;
+            const hx = headX(f), hy = headY(f), d = Math.hypot(hx - tx, hy - ty);
+            if (d < reach) { f.flee = Math.max(f.flee, 1 - (d / reach) * 0.7); f.fleeA = Math.atan2(hy - ty, hx - tx); }
           }
-          let best = null, bd = 60 * K;
+          // and the fry bolt as a shoal
+          for (const fr of fry) {
+            if (fr.gone > t) continue;
+            const d = Math.hypot(fr.x - tx, fr.y - ty);
+            if (d < 170 * K) { const inv = 1 / (d || 1); fr.vx += (fr.x - tx) * inv * 340 * K; fr.vy += (fr.y - ty) * inv * 340 * K; }
+          }
+          // 60% of the time, a fry close to the strike point goes into the beak
+          let best = null, bd = 64 * K;
           for (const fr of fry) { if (fr.gone > t) continue; const d = Math.hypot(fr.x - tx, fr.y - ty); if (d < bd) { bd = d; best = fr; } }
-          if (best && rnd() < 0.6) { best.gone = t + rr(40, 70); h.hold = t + 2.6; }
+          if (best && rnd() < 0.6) { holdFry(best); h.tgt = null; }
         }
-        if (h.sT > 0.7) { h.ext = IDLE; h.strikes++; h.st = "stand"; h.standUntil = t + rr(2.5, 4); }
+        if (h.sT > 0.9) { h.ext = IDLE; h.strikes++; h.st = "stand"; h.standUntil = t + rr(2.2, 3.6); h.tgt = null; }
       } else if (h.st === "leave") {
-        const u = t - h.leaveT, sp = Math.min(170 * K, 20 * K + u * 230 * K);
-        h.spread = Math.min(1, u / 0.45); h.ext = 0;
-        if (u > 0.2) { h.x += dx * sp * dt; h.y += dy * sp * dt; }
-        if (h.x < -260 * K || h.x > vw + 260 * K || h.y < -260 * K || h.y > vh + 260 * K) { h.st = "away"; h.until = t + rr(90, 180); }
+        const u = t - h.leaveT, sp = Math.min(180 * K, 30 * K + u * 240 * K);
+        h.spread = Math.min(1, u / 0.4); h.ext = 0;
+        if (u > 0.16) { h.x += dx * sp * dt; h.y += dy * sp * dt; }
+        if (h.x < -260 * K || h.x > vw + 260 * K || h.y < -260 * K || h.y > vh + 260 * K) {
+          h.st = "away"; h.until = t + rr(50, 90);
+          // any fry that never came back after a missed strike returns now
+          for (const fr of fry) if (fr.gone > t) { fr.gone = 0; fr.x = rr(0.15, 0.85) * vw; fr.y = 6; fr.vx = fr.vy = 0; }
+        }
       }
+      // a held fry is dropped (and swims off) when the heron's hold ends
+      if (h.hold && t > h.hold) h.mouth = null;
     }
     function drawHeron() {
       const h = heron;
       if (!h || h.st === "away") return;
-      const a = HA(), parts = heronParts(h.ext, h.spread, h.flap), lift = h.spread * 14 * K, reach = h.spread > 0.05 ? 6.5 : 4.6 + 8 * h.ext;
+      const a = HA(), parts = heronParts(h.ext, h.spread, h.flap), lift = h.spread * 14 * K, reach = h.spread > 0.05 ? 7 : 4.9 + 9 * h.ext;
+      const ink = P.dark ? [4, 8, 12] : [40, 44, 52];
       paintCritter(parts, h.x + 3 + lift * 0.6, h.y + 4 + lift, h.a, a, 1 - 0.35 * h.spread, true, reach);
-      paintCritter(parts, h.x, h.y - lift * 0.25, h.a, a, 1, false, reach);
-      if (t < h.hold) { const tip = heronTip(h) + a * 0.4; put(126, dayNight([255, 170, 120], [200, 90, 50]), h.x + Math.cos(h.a) * tip, h.y + Math.sin(h.a) * tip, 0.95); }
+      paintCritter(parts, h.x, h.y - lift * 0.25, h.a, a, 1, false, reach, ink, true);
+      // the caught fry, silver and wriggling in the beak
+      if (t < h.hold) {
+        const u = clamp((h.hold - t) / 2.4, 0, 1), tip = heronTip(h) + a * 0.35;
+        const wob = Math.sin(t * 22) * 0.28;
+        const bx = h.x + Math.cos(h.a + wob * 0.35) * tip, by = h.y + Math.sin(h.a + wob * 0.35) * tip;
+        const silver = dayNight([236, 242, 246], [96, 112, 124]);
+        put(183, silver, bx, by, 0.95 * (1 - 0.15 * u));
+        put(45, silver, bx - Math.cos(h.a) * cw * 0.9, by - Math.sin(h.a) * ch * 0.9, 0.8);
+        put(111, pack(dayNight([22, 24, 26], [20, 22, 24])), bx + Math.cos(h.a) * cw * 0.35, by + Math.sin(h.a) * ch * 0.35, 0.8);
+      }
+      // while stalking, mark the prey so the hunt is legible from across the pond
+      if (h.st === "stalk" && h.tgt && Math.sin(t * 6) > 0) {
+        const o = h.tgt, x = o.f ? headX(o.f) : o.fr.x, y = o.f ? headY(o.f) : o.fr.y;
+        put(47, pack(dayNight([255, 210, 140], [120, 92, 60])), x, y - ch * 1.1, 0.55);
+      }
     }
 
     // koi leap: a koi launches out of the water, arcs, and lands with a big splash
@@ -1808,7 +2201,7 @@
           stamp(x, y, 4, 1); spray(x, y, 12, 34);
           for (let j = 0; j < 4; j++) bubbles.push({ x: x + rr(-10, 10) * K, y: y + rr(-8, 8) * K, born: t + j * 0.07 });
           for (const o of fish) { if (o === f || o.seen < 0.5) continue; const d = Math.hypot(headX(o) - x, headY(o) - y), R = 200 * K; if (d < R) { o.flee = Math.max(o.flee, 0.35 * (1 - d / R)); o.fleeA = Math.atan2(headY(o) - y, headX(o) - x); } }
-          f.air = false; leap = null; nextLeap = t + rr(45, 100);
+          f.air = false; leap = null; nextLeap = t + rr(28, 65);
         }
         return;
       }
@@ -1822,8 +2215,9 @@
       }
       if (!c.length) { nextLeap = t + 5; return; }
       const f = c[(rnd() * c.length) | 0], x = headX(f), y = headY(f);
-      leap = { f, t0: t, dur: rr(0.95, 1.2), u: 0 }; f.air = true;
+      leap = { f, t0: t, dur: rr(1.0, 1.3), u: 0 }; f.air = true;
       rings.push({ x, y, born: t, k: K * 0.9, small: false }); stamp(x, y, 3, 0.8); spray(x, y, 7, 22);
+      for (let j = 0; j < 3; j++) bubbles.push({ x: x + rr(-8, 8) * K, y: y + rr(-6, 6) * K, born: t + j * 0.06 });
     }
     function leapParts(f, swing) {
       const sc = (P.koi && P.koi[f.colour]) || P.koi.course, v = f.variety;
@@ -1866,21 +2260,39 @@
         if (l.age > 4 && (l.x < -30 * K || l.x > vw + 30 * K || l.y < -30 * K || l.y > vh + 30 * K)) lanterns.splice(i, 1);
       }
     }
+    // floating paper lanterns at night: a soft bloom of real light (not a grid of
+    // dark tiles), three warm cells of paper with a dark rim, and a bright wick
     function drawLanterns() {
       if (!lanterns.length) return;
-      const al = clamp((P.night - 0.1) * 2.2, 0, 1), pool = pack([255, 176, 84]), edge = pack([214, 98, 40]), core = pack([255, 214, 120]);
+      const al = clamp((P.night - 0.1) * 2.2, 0, 1), paper = pack([255, 214, 122]), rim = pack([96, 44, 16]), wick = pack([255, 250, 220]);
+      const sx = clamp(vw / 1280, 0.8, 1.25);
       for (const l of lanterns) {
-        const f = Math.min(1, l.age * 0.4) * al, fl = 0.88 + 0.12 * Math.sin(t * 5.1 + l.ph * 2) * Math.sin(t * 2.3 + l.ph), R = 7, pc = Math.floor(l.x / cw), pr = Math.floor(l.y / ch);
-        for (let dr = -R; dr <= R; dr++) for (let dc = -R; dc <= R; dc++) {
-          const d = Math.hypot(dc, dr * ch / cw);
-          if (d > R || (dc >= -1 && dc <= 1 && dr >= -1 && dr <= 1)) continue;
-          putTile(pool, (pc + dc) * cw + cw / 2, (pr + dr) * ch + ch / 2, f * fl * 0.34 * (1 - d / R) ** 2);
+        const f = Math.min(1, l.age * 0.4) * al, fl = 0.9 + 0.1 * Math.sin(t * 5.1 + l.ph * 2) * Math.sin(t * 2.3 + l.ph);
+        const pulse = f * fl, R = (3.1 + 0.18 * Math.sin(t * 3.3 + l.ph)) * sx * K;
+        if (pulse < 0.02) continue;
+        const g = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, R * cw);
+        g.addColorStop(0, `rgba(255,214,140,${0.30 * pulse})`);
+        g.addColorStop(0.45, `rgba(255,170,80,${0.13 * pulse})`);
+        g.addColorStop(1, "rgba(255,150,60,0)");
+        ctx.globalAlpha = 1; ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(l.x, l.y, R * cw, 0, 6.2832); ctx.fill();
+        const pc = Math.floor(l.x / cw), pr = Math.floor(l.y / ch), gap = Math.max(0.8, cw * 0.1), sn = v => Math.round(v * dpr) / dpr;
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+          const c = pc + dc, r = pr + dr;
+          if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
+          const mid = dc === 0 && dr === 0, corner = dc && dr;
+          const x = c * cw, y = r * ch, x0 = sn(x + gap), y0 = sn(y + gap);
+          ctx.globalAlpha = (mid ? 0.97 : corner ? 0.5 : 0.82) * pulse;
+          ctx.fillStyle = css(mid ? paper : corner ? rim : mixRGB(rim, paper, 0.55));
+          ctx.fillRect(x0, y0, sn(x + cw - gap) - x0, sn(y + ch - gap) - y0);
+          if (mid) { ctx.globalAlpha = 0.9 * pulse; glyphAt(64, wick, x + cw / 2, y + ch / 2); }
         }
-        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) putTile(dc === 0 && dr !== -1 ? core : edge, (pc + dc) * cw + cw / 2, (pr + dr) * ch + ch / 2, f * (dc === 0 ? 0.98 : 0.85) * fl);
-        put(43, pack([140, 60, 24]), l.x, l.y, f * 0.8);
+        ctx.globalAlpha = 0.75 * pulse;
+        glyphAt(39, paper, l.x, (pr - 2) * ch + ch / 2);
+        glyphAt(46, pack([255, 190, 110]), l.x - cw, (pr + 2) * ch + ch / 2);
       }
+      ctx.globalAlpha = 1;
     }
-
     function stepLife(dt) {
       lifeClock += dt;
       const qn = Qn(), cap = qn.fx > 1 ? 12 : qn.fx ? 7 : 3;
@@ -1905,84 +2317,130 @@
       }
     }
 
-    function paintCritter(parts, cx, cy, ang, a, alpha, shadowOnly, reach) {
-      const ca = Math.cos(ang), sa = Math.sin(ang), R = a * (reach || 4.4), pure = glyphMode();
-      const gap = Math.max(0.8, cw * 0.14), sn = v => Math.round(v * dpr) / dpr;
+    // Paint a creature built from ellipse "parts".
+    // Each cell gets a signed distance to the union of the ellipses, which gives an
+    // honest one-cell edge: cells just outside the body are drawn as ink, cells the
+    // body fills are shaded like a rounded volume (light top-left, darker low right),
+    // and thin parts (bills, toes, primary feathers) keep their own colour instead of
+    // being eaten by the outline. That is what makes a duck read as a duck in a pond
+    // that is only about twenty cells wide.
+    function paintCritter(parts, cx, cy, ang, a, alpha, shadowOnly, reach, ink) {
+      const ca = Math.cos(ang), sa = Math.sin(ang), R = a * (reach || 4.4);
+      const gap = Math.max(0.8, cw * 0.14), sn = v => Math.round(v * dpr) / dpr, pure = glyphMode();
       const c0 = Math.max(0, Math.floor((cx - R) / cw)), c1 = Math.min(cols - 1, Math.floor((cx + R) / cw));
       const r0 = Math.max(0, Math.floor((cy - R) / ch)), r1 = Math.min(rows - 1, Math.floor((cy + R) / ch));
-      const shadeFill = P.dark ? "#000" : css(pack(mul(P.water, 0.55)));
-      const probe = (px, py) => {
+      if (c0 > c1 || r0 > r1) return;
+      const nc = c1 - c0 + 1, nr = r1 - r0 + 1, land = nc * nr;
+      const sdOf = new Float32Array(land), qOf = new Int16Array(land).fill(-1), nus = new Float32Array(land), nvs = new Float32Array(land), thinOf = new Uint8Array(land);
+      const px2 = Math.min(cw, ch);
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+        const px = c * cw + cw / 2, py = r * ch + ch / 2, li = (r - r0) * nc + (c - c0);
         const ux = (px - cx) * ca + (py - cy) * sa, vy = -(px - cx) * sa + (py - cy) * ca;
+        let best = Infinity, bu = 0, bv = 0;
         for (let q = 0; q < parts.length; q++) {
           const m = parts[q];
+          if (m.hidden) continue;
           let du = ux - m.u * a, dv = vy - m.v * a;
           if (m.rot) { const cr = Math.cos(m.rot), sr = Math.sin(m.rot), tu = du * cr + dv * sr; dv = -du * sr + dv * cr; du = tu; }
-          const nu = du / (m.ru * a), nv = dv / (m.rv * a);
-          if (nu * nu + nv * nv <= 1) { probeN.nu = nu; probeN.nv = nv; probeN.q = q; return true; }
+          const A = m.ru * a, B = m.rv * a, nu = du / A, nv = dv / B;
+          const f = nu * nu + nv * nv - 1;
+          if (f < best) { best = f; qOf[li] = q; bu = du; bv = dv; nus[li] = nu; nvs[li] = nv; }
         }
-        return false;
-      };
+        // one signed distance for the winning ellipse: f / |grad f|
+        const wm = parts[qOf[li]], wA = wm.ru * a, wB = wm.rv * a;
+        const wgr = 2 * Math.hypot(bu / (wA * wA), bv / (wB * wB));
+        sdOf[li] = wgr > 1e-9 ? clamp(best / wgr, -Math.min(wA, wB), 1e4) : -Math.min(wA, wB);
+        const m = parts[Math.max(0, qOf[li])];
+        thinOf[li] = m.rv * a < px2 * 0.78 ? 1 : 0;
+      }
+      const shadeFill = P.dark ? "#000" : css(pack(mul(P.water, 0.55)));
+      const base = parts[1] || parts[0];
+      const inkC = typeof ink === "function" ? ink() : ink || mixC(mul((parts[0] || base).col, 0.18), P.dark ? [0, 0, 0] : P.water, 0.6);
+      const inkRGB = pack(inkC);
       for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
-        const x = c * cw, y = r * ch, dm = alpha;
-        let n = 0, first = -1, fnu = 0, fnv = 0;
-        for (let q = 0; q < 10; q += 2) {
-          if (!probe(x + (q === 0 ? 0.5 : SUB[q - 2]) * cw, y + (q === 0 ? 0.5 : SUB[q - 1]) * ch)) continue;
-          n++;
-          if (first < 0 || q === 0) { first = probeN.q; fnu = probeN.nu; fnv = probeN.nv; }
+        const li = (r - r0) * nc + (c - c0), sd = sdOf[li], x = c * cw, y = r * ch;
+        const m = parts[Math.max(0, qOf[li])], thin = thinOf[li];
+        // coverage: 1 well inside, 0.5 on the edge, 0 beyond one cell out
+        const cov = clamp(0.5 - sd / px2, 0, 1);
+        const isBody = sd < 0 || (m.eye && sd < px2 * 0.55);
+        if (!isBody) {
+          if (shadowOnly || sd > px2 * 0.62) continue;
+          const band = clamp(1 - sd / (px2 * 0.62), 0.4, 1);
+          if (pure) { ctx.globalAlpha = 0.95 * alpha * band; glyphAt(lumRamp(inkC).charCodeAt(0), inkRGB, x + cw / 2, y + ch / 2); continue; }
+          ctx.globalAlpha = (P.dark ? 0.95 : 0.74) * alpha * band;
+          ctx.fillStyle = css(inkRGB);
+          const x0 = sn(x + gap), y0 = sn(y + gap);
+          ctx.fillRect(x0, y0, sn(x + cw - gap) - x0, sn(y + ch - gap) - y0);
+          continue;
         }
-        if (!n) continue;
-        const m = parts[first], cover = n / 5;
         if (shadowOnly) {
-          if (!pure) { ctx.globalAlpha = (P.dark ? 0.38 : 0.12) * dm * Math.min(1, cover * 1.5); ctx.fillStyle = shadeFill; ctx.fillRect(sn(x + gap + cw * 0.35), sn(y + gap + ch * 0.35), cw - 2 * gap, ch - 2 * gap); }
+          if (!pure) { ctx.globalAlpha = (P.dark ? 0.34 : 0.1) * alpha * Math.min(1, cov * 1.5); ctx.fillStyle = shadeFill; ctx.fillRect(sn(x + gap + cw * 0.28), sn(y + gap + ch * 0.3), cw - 2 * gap, ch - 2 * gap); }
           continue;
         }
-
-        const wx = ca * fnu - sa * fnv, wy = sa * fnu + ca * fnv;
-        const lit = clamp(0.9 + 0.22 * (-0.6 * wx - 0.8 * wy) - 0.12 * (fnu * fnu + fnv * fnv), 0.62, 1.18);
-        const tile = mul(m.col, lit), edge = fnu * fnu + fnv * fnv > 0.72;
+        const nu = nus[li], nv = nvs[li];
+        const lit = clamp(1.0 + 0.3 * (-0.62 * nu - 0.78 * nv) - 0.12 * (nu * nu + nv * nv), 0.62, 1.24);
+        const rim = nu * nu + nv * nv > 0.74, tile = mul(m.col, lit * (rim ? (P.dark ? 0.88 : 0.93) : 1));
+        const aa = alpha * clamp(cov * 1.6, 0.4, 1);
         if (pure) {
-          ctx.globalAlpha = 0.97 * dm * Math.min(1, cover * 1.6);
-          glyphAt((m.eye ? 111 : lumRamp(tile).charCodeAt(0)), pack(P.dark ? mul(tile, 1.12) : mul(tile, 0.85)), x + cw / 2, y + ch / 2);
+          ctx.globalAlpha = 0.97 * aa;
+          glyphAt(m.eye ? 111 : m.glyph || lumRamp(tile).charCodeAt(0), pack(P.dark ? mul(tile, 1.12) : mul(tile, 0.85)), x + cw / 2, y + ch / 2);
           continue;
         }
-
-        const drawCol = edge && P.dark ? mul(tile, 0.85) : tile;
-        ctx.globalAlpha = 0.97 * dm * (cover >= 0.4 ? 1 : cover * 1.8); ctx.fillStyle = css(pack(drawCol));
-        const x0 = sn(x + gap), y0 = sn(y + gap); ctx.fillRect(x0, y0, sn(x + cw - gap) - x0, sn(y + ch - gap) - y0);
-        ctx.globalAlpha = (m.eye ? 0.95 : (P.dark ? 0.3 : 0.14)) * dm;
-        glyphAt(m.eye ? 111 : lumRamp(tile).charCodeAt(0), pack(m.eye ? [30, 26, 20] : mul(m.col, P.dark ? 0.5 : 0.4)), x + cw / 2, y + ch / 2);
+        ctx.globalAlpha = 0.97 * aa;
+        ctx.fillStyle = css(pack(tile));
+        const x0 = sn(x + gap), y0 = sn(y + gap);
+        ctx.fillRect(x0, y0, sn(x + cw - gap) - x0, sn(y + ch - gap) - y0);
+        if (!m.eye) { ctx.globalAlpha = (P.dark ? 0.22 : 0.1) * aa; glyphAt(lumRamp(tile).charCodeAt(0), pack(mul(m.col, P.dark ? 0.45 : 0.36)), x + cw / 2, y + ch / 2); }
       }
     }
     const probeN = { nu: 0, nv: 0, q: 0 };
 
+    // green frog sitting on its lily pad, seen from above and a little in front:
+    // wide head with two gold eyes on top, a pale belly, and four splayed legs —
+    // the hind pair folded back where they show outside the pad. It reads at a
+    // glance even though the whole animal is under two dozen cells.
     function frogParts(croak, hop, tongue = 0) {
-
-      const body  = P.dark ? [82, 190, 58]  : [52, 158, 32];
-      const head  = P.dark ? [112, 220, 78] : [72, 188, 48];
-      const leg   = P.dark ? [44, 128, 36]  : [28, 98, 20];
-      const belly = P.dark ? [168, 220, 100]: [128, 180, 70];
-      const spot  = P.dark ? [26, 86, 22]   : [18, 66, 14];
-      const eye = [252, 220, 60], pupil = [10, 12, 8], throat = [210, 230, 140];
-      const fl = hop ? 1.5 : 0.9;
-      const sac = croak > 0.08 ? [{ u: 1.0 + 0.2 * croak, v: 0, ru: 0.55 + 0.3 * croak, rv: 0.5 + 0.3 * croak, col: throat }] : [];
+      const dk = P.dark;
+      const body  = dk ? [92, 194, 66]  : [58, 156, 36];
+      const head  = dk ? [126, 224, 86] : [84, 188, 50];
+      const headHi= dk ? [168, 240, 120]: [120, 208, 74];
+      const leg   = dk ? [58, 146, 44]  : [38, 108, 24];
+      const legh  = dk ? [88, 182, 58]  : [56, 140, 34];
+      const belly = dk ? [206, 236, 150]: [172, 208, 112];
+      const spot  = dk ? [30, 92, 26]   : [22, 72, 16];
+      const eye   = [252, 220, 60], pupil = [10, 12, 8], throat = [216, 234, 150];
+      const spread = hop ? 1.35 : 0.92;   // hind legs tuck in when sitting, kick out when hopping
+      const sac = croak > 0.08 ? [{ u: 1.0, v: 0.0, ru: 0.6 + 0.34 * croak, rv: 0.52 + 0.3 * croak, col: throat }] : [];
       const flick = tongue > 0.05 ? [
-        { u: 2.0 + tongue * 1.15, v: 0, ru: 0.28, rv: 0.28, col: [246, 134, 152] },
-        { u: 1.9 + tongue * 0.6, v: 0, ru: 0.65 * tongue, rv: 0.16, col: [228, 86, 114] }
+        { u: 2.15 + tongue * 1.3, v: 0, ru: 0.3, rv: 0.26, col: [246, 134, 152] },
+        { u: 1.95 + tongue * 0.7, v: 0, ru: 0.66 * tongue, rv: 0.14, col: [228, 86, 114] }
       ] : [];
-      return [
-        { u: 1.48, v: -0.66, ru: 0.18, rv: 0.18, col: pupil, eye: true }, { u: 1.48, v: 0.66, ru: 0.18, rv: 0.18, col: pupil, eye: true },
-        { u: 1.4, v: -0.66, ru: 0.44, rv: 0.44, col: eye, eye: true }, { u: 1.4, v: 0.66, ru: 0.44, rv: 0.44, col: eye, eye: true },
-        { u: 1.88, v: -0.22, ru: 0.14, rv: 0.14, col: pupil }, { u: 1.88, v: 0.22, ru: 0.14, rv: 0.14, col: pupil },
-        ...flick,
-        ...sac,
-        { u: -0.2, v: -0.42, ru: 0.3, rv: 0.24, col: spot }, { u: -0.45, v: 0.38, ru: 0.28, rv: 0.22, col: spot },
-
-        { u: 0.4, v: 0, ru: 0.6, rv: 0.42, col: belly },
-        { u: 1.15, v: 0, ru: 0.98, rv: 0.92, col: head },
-        { u: -0.1, v: 0, ru: 1.52, rv: 1.12, col: body },
-        { u: 0.7, v: -1.3, ru: 0.82, rv: 0.3, col: leg, rot: 0.5 }, { u: 0.7, v: 1.3, ru: 0.82, rv: 0.3, col: leg, rot: -0.5 },
-        { u: -1.0, v: -1.25 * fl, ru: 1.32, rv: 0.52, col: leg, rot: -0.55 }, { u: -1.0, v: 1.25 * fl, ru: 1.32, rv: 0.52, col: leg, rot: 0.55 }
+      const p = [
+        // hind legs first (they sit under the body), folded in a V
+        { u: -1.0, v: -1.16 * spread, ru: 1.3, rv: 0.44, col: leg, rot: -0.5 },
+        { u: -1.0, v: 1.16 * spread, ru: 1.3, rv: 0.44, col: leg, rot: 0.5 },
+        { u: 0.62, v: -1.22 * spread, ru: 0.78, rv: 0.26, col: leg, rot: 0.55 },
+        { u: 0.62, v: 1.22 * spread, ru: 0.78, rv: 0.26, col: leg, rot: -0.55 },
+        // feet, splayed
+        { u: -2.1, v: -1.28 * spread, ru: 0.42, rv: 0.2, col: legh, rot: -0.7 },
+        { u: -2.1, v: 1.28 * spread, ru: 0.42, rv: 0.2, col: legh, rot: 0.7 },
+        // body and head
+        { u: -0.15, v: 0, ru: 1.3, rv: 1.08, col: body },
+        { u: 0.48, v: 0, ru: 0.86, rv: 0.8, col: belly },
+        { u: 1.02, v: 0, ru: 0.98, rv: 1.0, col: head },
+        { u: 1.24, v: -0.18, ru: 0.6, rv: 0.6, col: headHi },
+        // eyes on top of the head, with a dark pupil
+        { u: 1.44, v: -0.6, ru: 0.52, rv: 0.52, col: eye, eye: true },
+        { u: 1.44, v: 0.6, ru: 0.52, rv: 0.52, col: eye, eye: true },
+        { u: 1.5, v: -0.58, ru: 0.2, rv: 0.2, col: pupil },
+        { u: 1.5, v: 0.58, ru: 0.2, rv: 0.2, col: pupil },
+        // nostrils and dorsal spots
+        { u: 1.86, v: -0.2, ru: 0.13, rv: 0.13, col: pupil }, { u: 1.86, v: 0.2, ru: 0.13, rv: 0.13, col: pupil },
+        { u: -0.3, v: -0.52, ru: 0.3, rv: 0.22, col: spot }, { u: -0.55, v: 0.46, ru: 0.26, rv: 0.2, col: spot },
+        { u: 0.1, v: -0.62, ru: 0.22, rv: 0.16, col: spot }, { u: -0.8, v: -0.1, ru: 0.2, rv: 0.15, col: spot },
+        ...sac, ...flick
       ];
+      return p;
     }
     function frogPad() { return pads.find(p => !p.lotus) || null; }
     function stepFrog(dt) {
@@ -2034,8 +2492,9 @@
         }
       } else if (f.state === "swim") {
         const swimA = f.ang + Math.sin(t * 2.2) * 0.4;
-        f.wx = clamp(f.wx + Math.cos(swimA) * 16 * K * dt, vw * 0.06, vw * 0.94);
-        f.wy = clamp(f.wy + Math.sin(swimA) * 16 * K * dt, vh * 0.06, vh * 0.94);
+        const ka3 = keepApart("frog", f.wx, f.wy, 0.34 * pp.R, 0.09);
+        f.wx = clamp(f.wx + Math.cos(swimA) * 16 * K * dt + ka3.x * 30 * K, vw * 0.06, vw * 0.94);
+        f.wy = clamp(f.wy + Math.sin(swimA) * 16 * K * dt + ka3.y * 30 * K, vh * 0.06, vh * 0.94);
         if (Math.random() < dt * 2.2) stamp(f.wx, f.wy, 1, 0.16);
         if (t >= f.swimUntil) {
           const a = rnd() * 6.28, r = rr(0.1, 0.5);
@@ -2060,7 +2519,7 @@
     function drawFrog() {
       const f = frog;
       if (!f) return;
-      const pp = padPos(f.pad), a = pp.R * 0.28;
+      const pp = padPos(f.pad), a = pp.R * 0.38;
       let x, y, lift = 0, jumping = false;
       if (f.state === "hopOut") {
         const u = Math.min(1, f.hop), e = u * u * (3 - 2 * u);
@@ -2079,28 +2538,57 @@
       const parts = frogParts(f.croak, jumping, f.tongue);
 
       if (f.state !== "swim") paintCritter(parts, x + cw * 0.6, y + ch * 0.6, f.ang, a, 0.85, true);
-      paintCritter(parts, x, y - lift, f.ang, a, 1, false);
+      paintCritter(parts, x, y - lift, f.ang, a, 1, false, 4.6, P.dark ? [10, 26, 10] : [28, 54, 20]);
     }
 
-    function duckParts() {
-      const body = [158, 120, 82], wing = [128, 104, 84];
+    // mallard, seen from above and a little from the side: warm ochre body, folded
+    // wings with a pale bar, iridescent green head, white collar, bright orange bill
+    // and a thin orange wake behind it. Proportions are chosen so the bird covers
+    // about nine cells by four at the default grid, which is where it reads best.
+    function duckParts(sway = 0, paddle = 0) {
+      const dk = P.dark;
+      const body  = dk ? [186, 146, 98]  : [162, 124, 80];
+      const bodyD = dk ? [140, 106, 68]  : [120, 90, 56];
+      const chest = dk ? [214, 180, 132] : [186, 152, 106];
+      const wing  = dk ? [142, 116, 82]  : [118, 96, 66];
+      const wingHi= dk ? [236, 226, 204] : [212, 200, 176];
+      const head  = dk ? [46, 168, 116]  : [26, 118, 80];
+      const headHi= dk ? [96, 214, 152]  : [58, 158, 108];
+      const bill  = dk ? [250, 190, 54]  : [230, 166, 34];
+      const collar = [250, 248, 240], spec = dk ? [92, 132, 226] : [62, 96, 188], eye = [10, 10, 10];
+      const hv = sway * 0.12;
       return [
-        { u: 2.4, v: -0.42, ru: 0.16, rv: 0.16, col: [16, 16, 14], eye: true }, { u: 2.4, v: 0.42, ru: 0.16, rv: 0.16, col: [16, 16, 14], eye: true },
-        { u: 3.0, v: 0, ru: 0.6, rv: 0.44, col: [236, 178, 52] },
-        { u: 2.2, v: 0, ru: 0.85, rv: 0.74, col: [32, 118, 88] },
-        { u: 1.55, v: 0, ru: 0.22, rv: 0.72, col: [238, 234, 224] },
-        { u: -0.5, v: -0.62, ru: 0.28, rv: 0.2, col: [58, 86, 168] }, { u: -0.5, v: 0.62, ru: 0.28, rv: 0.2, col: [58, 86, 168] },
-        { u: -0.1, v: -0.55, ru: 1.15, rv: 0.45, col: wing }, { u: -0.1, v: 0.55, ru: 1.15, rv: 0.45, col: wing },
-        { u: 0, v: 0, ru: 2.0, rv: 1.25, col: body },
-        { u: -2.1, v: 0, ru: 0.6, rv: 0.45, col: [60, 50, 44] }
+        // bill, eyes, head
+        { u: 2.96, v: hv, ru: 0.46, rv: 0.26, col: bill },
+        { u: 2.18, v: -0.34 + hv, ru: 0.15, rv: 0.15, col: eye, eye: true },
+        { u: 2.18, v: 0.34 + hv, ru: 0.15, rv: 0.15, col: eye, eye: true },
+        { u: 2.1, v: hv, ru: 0.58, rv: 0.54, col: head },
+        { u: 2.02, v: -0.1 + hv, ru: 0.4, rv: 0.38, col: headHi },
+        // white collar, then the body
+        { u: 1.5, v: hv * 0.6, ru: 0.22, rv: 0.5, col: collar },
+        { u: 0.98, v: 0, ru: 0.56, rv: 0.72, col: chest },
+        { u: 0.2, v: 0, ru: 1.3, rv: 1.02, col: body },
+        { u: -1.15, v: 0, ru: 0.92, rv: 0.72, col: bodyD },
+        // folded wings sitting on the back, pale bar at the trailing edge
+        { u: -0.42, v: -0.6, ru: 1.12, rv: 0.36, col: wing, rot: 0.1 },
+        { u: -0.42, v: 0.6, ru: 1.12, rv: 0.36, col: wing, rot: -0.1 },
+        { u: -1.16, v: -0.5, ru: 0.5, rv: 0.2, col: wingHi, rot: 0.12 },
+        { u: -1.16, v: 0.5, ru: 0.5, rv: 0.2, col: wingHi, rot: -0.12 },
+        { u: -0.06, v: -0.5, ru: 0.42, rv: 0.2, col: spec, rot: 0.3 },
+        { u: -0.06, v: 0.5, ru: 0.42, rv: 0.2, col: spec, rot: -0.3 },
+        // tail, and the paddling feet tucked under the stern
+        { u: -2.06, v: 0, ru: 0.62, rv: 0.3, col: bodyD },
+        { u: -1.66 + 0.3 * Math.sin(paddle), v: -0.32, ru: 0.34, rv: 0.14, col: bill },
+        { u: -1.66 - 0.3 * Math.sin(paddle), v: 0.32, ru: 0.34, rv: 0.14, col: bill }
       ];
     }
     function stepDuck(dt) {
       if (Qn().fx < 2) { duck = null; return; }
-      if (!duck) duck = { x: vw * rr(0.15, 0.85), y: vh * rr(0.2, 0.8), a: rnd() * 6.28, wake: 0 };
-      const d = duck, sp = 12 * K;
+      if (!duck) duck = { x: vw * rr(0.15, 0.85), y: vh * rr(0.2, 0.8), a: rnd() * 6.28, wake: 0, pad: 0, bob: 0, sway: 0, pause: 0 };
+      const d = duck, sp = 13 * K;
       let steer = Math.sin(t * 0.17 + 1.3) * 0.5 + Math.sin(t * 0.07) * 0.35;
-      const m = 0.14, nx = d.x / vw, ny = d.y / vh;
+      const m = 0.16, nx = d.x / vw, ny = d.y / vh;
+      let push = 1;
       if (nx < m || nx > 1 - m || ny < m || ny > 1 - m) {
         let da = Math.atan2(vh / 2 - d.y, vw / 2 - d.x) - d.a; da = Math.atan2(Math.sin(da), Math.cos(da)); steer = da * 1.6;
       }
@@ -2108,21 +2596,57 @@
         const b = lastBoxes[j], m2 = 70 * K, dx = Math.max(b.left - m2 - d.x, 0, d.x - b.right - m2), dy = Math.max(b.top - m2 - d.y, 0, d.y - b.bottom - m2);
         if (dx === 0 && dy === 0) { let da = Math.atan2(d.y - (b.top + b.bottom) / 2, d.x - (b.left + b.right) / 2) - d.a; da = Math.atan2(Math.sin(da), Math.cos(da)); steer = da * 2.2; }
       }
-      d.a += steer * dt; d.x += Math.cos(d.a) * sp * dt; d.y += Math.sin(d.a) * sp * dt;
+      // keep clear of the floating garden: lily pads, the frog's pad, a resting dragonfly
+      const avoid = (px, py, r, w) => {
+        const dx = d.x - px, dy = d.y - py, dd = Math.hypot(dx, dy) || 1;
+        const lim = r + 26 * K;
+        if (dd < lim) { let da = Math.atan2(dy, dx) - d.a; da = Math.atan2(Math.sin(da), Math.cos(da)); steer += da * w * (1 - dd / lim); }
+      };
+      for (const p of pads) { const pp = padPos(p); avoid(pp.x, pp.y, pp.R * 1.02, 2.6); }
+      if (dragon && dragon.st === "rest" && dragon.pad) { const pp = padPos(dragon.pad); avoid(pp.x, pp.y, pp.R * 0.9, 2.2); }
+      // and of the fish underneath, so the duck never sits on a koi's back
+      const n = count();
+      for (let i = 0; i < n; i++) {
+        const f = fish[i];
+        if (f.seen < 0.6 || f.air) continue;
+        const fx = headX(f) + f.nodes[(f.nodes.length / 2 >> 1) * 2] * K, fy = headY(f) + f.nodes[(f.nodes.length / 2 >> 1) * 2 + 1] * K;
+        avoid(fx, fy, 0.3 * f.L0 * K, 1.5);
+      }
+      d.pause -= dt;
+      if (d.pause < -2.5 && rnd() < dt * 0.06) d.pause = rr(1.4, 3.2);
+      if (d.pause > 0) push = 0;
+      d.a += steer * dt;
+      const ka2 = keepApart("duck", d.x, d.y, 0.6 * 11.2 * K, 0.045);
+      d.a += (Math.cos(d.a) * ka2.y - Math.sin(d.a) * ka2.x) * 0.04;
+      d.x += (Math.cos(d.a) * sp * push + ka2.x * 42 * K) * dt; d.y += (Math.sin(d.a) * sp * push + ka2.y * 42 * K) * dt;
+      d.pad += dt * (2.4 + 3.4 * push);
+      d.sway = Math.sin(d.pad * 0.9) * (0.4 + 0.6 * push);
+      d.bob = Math.sin(d.pad * 0.45) * 0.7;
       d.wake -= dt;
-      if (d.wake <= 0) {
-        d.wake = 0.2;
-        const bx = d.x - Math.cos(d.a) * 18 * K, by = d.y - Math.sin(d.a) * 18 * K;
-        for (const s of [-0.32, 0.32]) stamp(bx - Math.cos(d.a + s) * 10 * K, by - Math.sin(d.a + s) * 10 * K, 1, 0.28);
+      if (d.wake <= 0 && push > 0) {
+        d.wake = 0.34;
+        const bx = d.x - Math.cos(d.a) * 26 * K, by = d.y - Math.sin(d.a) * 26 * K;
+        for (const s of [-0.3, 0.3]) stamp(bx - Math.cos(d.a + s) * 14 * K, by - Math.sin(d.a + s) * 14 * K, 1, 0.22);
+        rings.push({ x: bx, y: by, born: t, k: K * 0.5, small: true, tiny: true });
       }
     }
     function drawDuck() {
       const d = duck;
       if (!d) return;
-      const a = 8.5 * K, parts = duckParts(), bob = Math.sin(t * 1.4) * 0.8;
+      const a = 11.2 * K, parts = duckParts(d.sway, d.pad), bob = d.bob;
+      // V-shaped wake on the water behind the duck
+      const bx = d.x - Math.cos(d.a) * 30 * K, by = d.y - Math.sin(d.a) * 30 * K;
+      for (let j = 1; j <= 4; j++) {
+        const u = j / 4, sp = (10 + 12 * u) * K, xx = bx - Math.cos(d.a) * 12 * K * u, yy = by - Math.sin(d.a) * 12 * K * u;
+        for (const s of [-1, 1]) {
+          const vx = -Math.sin(d.a) * s * sp * u, vy = Math.cos(d.a) * s * sp * u;
+          put(lineGlyph(d.x - Math.cos(d.a) * 10 * K + vx - d.x, d.y - Math.sin(d.a) * 10 * K + vy - d.y).charCodeAt(0), P.dark ? pack(mixC(P.white, P.water, 0.5)) : pack(mixC(P.ink, P.water, 0.35)), xx + vx, yy + vy, 0.34 * (1 - u * 0.65));
+        }
+      }
       paintCritter(parts, d.x + 3, d.y + 4, d.a, a, 1, true);
-      paintCritter(parts, d.x, d.y + bob, d.a, a, 1, false);
+      paintCritter(parts, d.x, d.y + bob, d.a, a, 1, false, 4.9, duckInk());
     }
+    const duckInk = () => (P.dark ? [4, 12, 12] : [34, 26, 16]);
 
     function buildDecor() {
       stones = []; tufts = [];
@@ -2189,7 +2713,7 @@
     }
     function drawBed() { drawMoon(); drawStones(); }
     function drawSurface() { drawDrift(); drawFry(); drawStriders(); drawLanterns(); }
-    function drawAbove() { drawFrog(); drawDuck(); drawDucklings(); drawLeap(); drawHeron(); drawDragon(); drawFlies(); drawWeather(); drawTufts(); }
+    function drawAbove() { drawTurtles(); drawFrog(); drawDuck(); drawDucklings(); drawLeap(); drawHeron(); drawDragon(); drawFlies(); drawWeather(); drawTufts(); }
 
     function drawFinish() {
       if (skyOn && P.tintK > 0.01) {
@@ -2209,7 +2733,7 @@
       const order = fish.filter(f => f.seen > 0 && !f.air).sort((a, b) => a.depth - b.depth);
       updateCaus();
       fid++;
-      for (const f of order) rasterize(f);
+      for (const f of order) if (f.species !== "turtle") rasterize(f);
       rasterDrops();
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2290,7 +2814,7 @@
       makeFish();
       makePads();
       paws.length = rings.length = drops.length = food.length = bubbles.length = 0;
-      drift.length = flakes.length = flies.length = 0; dragon = frog = duck = heron = leap = stridHome = null; ducklings.length = striders.length = lanterns.length = 0; nextLeap = 22; nextLantern = 4; rc = 0; decorSeed = Math.floor(Math.random() * 1e6); buildDecor(); makeFry();
+      drift.length = flakes.length = flies.length = 0; dragon = frog = duck = heron = leap = stridHome = null; ducklings.length = striders.length = lanterns.length = 0; nextLeap = 14; nextLantern = 4; rc = 0; decorSeed = Math.floor(Math.random() * 1e6); buildDecor(); makeFry();
       wake.fill(0); wakeTmp.fill(0);
       t = 0;
       const n = count();
@@ -2384,7 +2908,7 @@
       get time() { return t; },
 
       get fish() { return fish; },
-      get life() { return { heron, leap: leap && { u: leap.u, f: leap.f.variety }, ducklings: ducklings.length, striders: striders.length, lanterns: lanterns.length, dragon, frog, duck, fry, drift: drift.length, flies: flies.length, weather: weatherNow, quality: Qn().name, pads: pads.map(p => ({ open: +p.open.toFixed(2), lotus: p.lotus, variant: p.variant })) }; },
+      get life() { return { heron, leap: leap && { u: leap.u, f: leap.f.variety, x: headX(leap.f), y: headY(leap.f) }, duck: duck && { x: duck.x, y: duck.y }, ducklings: ducklings.map(d => ({ x: d.x, y: d.y })), striders: striders.map(s => ({ x: s.x, y: s.y })), stridHome, lanterns: lanterns.length, dragon, frog, duck, fry, drift: drift.length, flies: flies.length, weather: weatherNow, quality: Qn().name, pads: pads.map(p => ({ open: +p.open.toFixed(2), lotus: p.lotus, variant: p.variant })) }; },
       get food() { return food; },
       get stats() {
         return {
