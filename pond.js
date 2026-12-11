@@ -223,7 +223,9 @@
     let vw = 0, vh = 0, dpr = 1, cw = 10, ch = 13, cols = 0, rows = 0, K = 1.85;
     let t = 0, simT = 0, paused = false;
     let P = null;
-    let tileRGB, tileA, glyphRGB, glyphA, glyphCode, shade, wake, wakeTmp, tintRGB, tintA;
+    let tileRGB, tileA, glyphRGB, glyphA, glyphCode, shade, wake, wakeTmp, tintRGB, tintA, outMark;
+    const mineIdx = [], outIdx = [];
+    const outlineOf = base => P.dark ? mixC(mul(base, 0.5), [236, 246, 250], 0.42) : mul(base, 0.3);
     const touched = [];
     let fish = [];
     const paws = [], rings = [], drops = [], food = [], bubbles = [], pads = [];
@@ -400,7 +402,7 @@
       const n = cols * rows;
       tileRGB = new Uint32Array(n); tileA = new Float32Array(n); glyphRGB = new Uint32Array(n); glyphA = new Float32Array(n);
       glyphCode = new Uint16Array(n); shade = new Float32Array(n); wake = new Float32Array(n); wakeTmp = new Float32Array(n);
-      tintRGB = new Uint32Array(n); tintA = new Float32Array(n);
+      tintRGB = new Uint32Array(n); tintA = new Float32Array(n); outMark = new Uint8Array(n);
       touched.length = 0;
       causV = null; causStamp = -1; atlasInit(); buildShapes();
       for (const p of pads) p.spr = null;
@@ -440,10 +442,17 @@
 
     function step(dt) {
       const zw = Math.max(1, vw), zh = Math.max(1, vh), k = K;
-      const maxTilt = 1.0, yLo = 0.08, yHi = 1 - yLo, sepR = 115 * k;
+      const maxTilt = 1.0, yLo = 0.08, yHi = 1 - yLo, sepR = 140 * k;
       const menu = food.filter(p => p.eaten < 0 && t > p.land - 0.25 && t - p.land < FLOAT);
       for (const p of menu) p.claim = 0;
       const n = count();
+      const others = [];
+      if (duck) { const dc = Math.cos(duck.a), ds = Math.sin(duck.a); others.push(duck.x, duck.y, 125 * k, duck.x - dc * 16 * k, duck.y - ds * 16 * k, 105 * k); }
+      for (const dl of ducklings) others.push(dl.x, dl.y, 70 * k);
+      if (heron && heron.st !== "away" && heron.st !== "fly" && heron.st !== "leave") {
+        const hc = Math.cos(heron.a), hs = Math.sin(heron.a);
+        others.push(heron.x, heron.y, 75 * k, heron.x + hc * 28 * k, heron.y + hs * 28 * k, 55 * k);
+      }
       if (lurePos && !menu.length) {
         const keep = lureFish && fish.indexOf(lureFish) < n && lureFish.seen > 0.5 && lureFish.species !== "turtle" && lureFish.flee <= 0.05 && !lureFish.meal
           && Math.hypot(lurePos.x - headX(lureFish), lurePos.y - headY(lureFish)) < 480 * k;
@@ -469,20 +478,33 @@
         if (f.ny > yHi) turn += right ? -0.7 : 0.7;
         const hx = headX(f), hy = headY(f);
 
+        let pxv = 0, pyv = 0;
         if (i < n) {
           let sx = 0, sy = 0;
+          const minD = 72 * k, MID = N >> 1;
           for (let j = 0; j < n; j++) {
             if (j === i) continue;
             const o = fish[j];
-            let dx = hx - headX(o), dy = hy - headY(o);
-            if (dx > zw * 0.5) dx -= zw; else if (dx < -zw * 0.5) dx += zw;
-            const d = Math.hypot(dx, dy);
-            if (d > 1 && d < sepR) { const w = (1 - d / sepR) / d; sx += dx * w; sy += dy * w; }
+            if (o.seen < 0.3) continue;
+            const ox0 = headX(o), oy0 = headY(o);
+            for (let q = 0; q < 3; q++) {
+              const idx = q === 0 ? 0 : q === 1 ? MID : N - 1;
+              let dx = hx - (ox0 + o.nodes[idx * 2] * k), dy = hy - (oy0 + o.nodes[idx * 2 + 1] * k);
+              if (dx > zw * 0.5) dx -= zw; else if (dx < -zw * 0.5) dx += zw;
+              const d = Math.hypot(dx, dy), R = q === 0 ? sepR : sepR * 0.85;
+              if (d > 1 && d < R) { const w = (1 - d / R) / d; sx += dx * w; sy += dy * w; }
+              if (d > 1 && d < minD) { const w = (minD - d) / d * 2.4; pxv += dx * w; pyv += dy * w; }
+            }
+          }
+          for (let q = 0; q < others.length; q += 3) {
+            const dx = hx - others[q], dy = hy - others[q + 1], d = Math.hypot(dx, dy), R = others[q + 2];
+            if (d > 1 && d < R) { const w = (1 - d / R) / d; sx += dx * w * 1.3; sy += dy * w * 1.3; }
+            if (d > 1 && d < R * 0.55) { const w = (R * 0.55 - d) / d * 2.4; pxv += dx * w; pyv += dy * w; }
           }
           if (sx || sy) {
             const away = Math.atan2(sy, sx);
             const diff = Math.atan2(Math.sin(away - f.a), Math.cos(away - f.a));
-            turn += clamp(diff * 1.4, -1.2, 1.2);
+            turn += clamp(diff * 1.5, -1.3, 1.3);
           }
         }
         const tilt = Math.atan2(Math.sin(f.a - base), Math.cos(f.a - base));
@@ -514,7 +536,7 @@
                 let dx = headX(o) - hx, dy = headY(o) - hy;
                 if (dx > zw * 0.5) dx -= zw; else if (dx < -zw * 0.5) dx += zw;
                 const d = Math.hypot(dx, dy);
-                if (d > sepR * 1.1 && d < bd && Math.cos(o.a - f.a) > 0.15) { bd = d; best = j; }
+                if (d > sepR * 1.5 && d < bd && Math.cos(o.a - f.a) > 0.15) { bd = d; best = j; }
               }
               f.follow = best;
             }
@@ -528,8 +550,8 @@
               if (dx > zw * 0.5) dx -= zw; else if (dx < -zw * 0.5) dx += zw;
               const d = Math.hypot(dx, dy);
               if (d > sepR * 4.8) f.follow = -1;
-              else if (d > sepR * 1.05) {
-                const tx = dx - Math.cos(leader.a) * sepR * 0.6, ty = dy - Math.sin(leader.a) * sepR * 0.6;
+              else if (d > sepR * 1.4) {
+                const tx = dx - Math.cos(leader.a) * sepR * 1.25, ty = dy - Math.sin(leader.a) * sepR * 1.25;
                 const dPos = Math.atan2(Math.sin(Math.atan2(ty, tx) - f.a), Math.cos(Math.atan2(ty, tx) - f.a));
                 const dAlign = Math.atan2(Math.sin(leader.a - f.a), Math.cos(leader.a - f.a));
                 turn += clamp(dPos * 0.55 + dAlign * 0.35, -0.65, 0.65);
@@ -594,8 +616,8 @@
         const turnSlow = 1 - 0.42 * turnMag * (f.flee > 0.2 ? 0.35 : 1);
         const speed = f.cruise * (0.65 + 0.7 * f.beat) * hurry * turnSlow;
         const dx = Math.cos(f.a) * speed * dt, dy = Math.sin(f.a) * speed * dt;
-        f.nx += dx * k / zw;
-        f.ny += dy * k / zh;
+        f.nx += dx * k / zw + pxv * dt / zw;
+        f.ny += dy * k / zh + pyv * dt / zh;
 
         const nd = f.nodes;
         for (let j = 1; j < N; j++) { nd[j * 2] -= dx; nd[j * 2 + 1] -= dy; }
@@ -732,6 +754,7 @@
       const r0 = Math.max(0, Math.floor(Math.max(y0 - reach, 0) / ch)), r1 = Math.min(rows - 1, Math.floor(Math.min(y1 + reach, vh) / ch));
       if (c0 > c1 || r0 > r1) return;
       const diag = Math.hypot(cw, ch);
+      mineIdx.length = 0;
 
       const depth = lerp(f.depth, 1, f.rise * 0.85);
       const Kc = P.koi[f.colour], alphaBase = (P.dark ? 0.9 : 0.96) * (0.68 + 0.32 * depth) * f.seen;
@@ -830,9 +853,26 @@
           }
           if (dm < 1) { tA *= dm; gA *= dm; }
           if (!tileA[i] && !glyphA[i]) touched.push(i);
-          if (tile) { tileRGB[i] = pack(tile); tileA[i] = tA; }
+          if (tile) { tileRGB[i] = pack(tile); tileA[i] = tA; if (tA > 0.3 && kind !== 3) mineIdx.push(i); }
           if (gC) { glyphRGB[i] = pack(gC); glyphA[i] = gA; glyphCode[i] = g.charCodeAt(0); }
         }
+      }
+      if (f.species !== "koi" && !pure && mineIdx.length) {
+        for (const i of mineIdx) outMark[i] = 1;
+        outIdx.length = 0;
+        const oc = pack(outlineOf(Kc.red)), oa = (P.dark ? 0.62 : 0.7) * alphaBase;
+        for (const i of mineIdx) {
+          const c = i % cols, r = (i / cols) | 0;
+          for (let q = 0; q < 4; q++) {
+            const nc = c + (q === 0 ? -1 : q === 1 ? 1 : 0), nr = r + (q === 2 ? -1 : q === 3 ? 1 : 0);
+            if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+            const j = nr * cols + nc;
+            if (outMark[j] || tileA[j] > 0.05 || glyphA[j] > 0.05) continue;
+            outMark[j] = 2; outIdx.push(j); touched.push(j); tileRGB[j] = oc; tileA[j] = oa;
+          }
+        }
+        for (const i of mineIdx) outMark[i] = 0;
+        for (const j of outIdx) outMark[j] = 0;
       }
     }
 
@@ -1453,8 +1493,10 @@
         const sp = Math.hypot(f.vx, f.vy) || 1, ux = f.vx / sp, uy = f.vy / sp;
 
         const head = Math.abs(ux) > Math.abs(uy) * 1.3 ? (ux > 0 ? 62 : 60) : (uy > 0 ? 118 : 94);
-        put(head, col, f.x, f.y, 0.8);
-        put(183, col, f.x - ux * cw, f.y - uy * ch, 0.5);
+        const body = pack(P.dark ? [168, 196, 212] : [88, 112, 126]);
+        putTile(body, f.x - ux * cw * 0.9, f.y - uy * ch * 0.9, 0.3);
+        putTile(body, f.x, f.y, 0.6);
+        put(head, col, f.x, f.y, 1);
       }
     }
 
@@ -1660,8 +1702,8 @@
     }
     function stepDucklings(dt) {
       if (!duck) { ducklings.length = 0; return; }
-      if (!ducklings.length) for (let i = 0; i < 4; i++) ducklings.push({ x: duck.x - Math.cos(duck.a) * (40 + 24 * i) * K, y: duck.y - Math.sin(duck.a) * (40 + 24 * i) * K, a: duck.a, wk: 0 });
-      let lx = duck.x, ly = duck.y, la = duck.a, gap = 40 * K;
+      if (!ducklings.length) for (let i = 0; i < 4; i++) ducklings.push({ x: duck.x - Math.cos(duck.a) * (54 + 29 * i) * K, y: duck.y - Math.sin(duck.a) * (54 + 29 * i) * K, a: duck.a, wk: 0 });
+      let lx = duck.x, ly = duck.y, la = duck.a, gap = 54 * K;
       for (let i = 0; i < ducklings.length; i++) {
         const d = ducklings[i], side = (i % 2 ? 1 : -1) * 5 * K;
         const tx = lx - Math.cos(la) * gap - Math.sin(la) * side, ty = ly - Math.sin(la) * gap + Math.cos(la) * side, dx = tx - d.x, dy = ty - d.y, dist = Math.hypot(dx, dy);
@@ -1673,7 +1715,7 @@
         }
         d.wk -= dt;
         if (d.wk <= 0 && dist > 3 * K) { d.wk = 0.5; stamp(d.x - Math.cos(d.a) * 6 * K, d.y - Math.sin(d.a) * 6 * K, 1, 0.2); }
-        lx = d.x; ly = d.y; la = d.a; gap = 24 * K;
+        lx = d.x; ly = d.y; la = d.a; gap = 29 * K;
       }
     }
     function drawDucklings() {
@@ -1686,89 +1728,151 @@
       });
     }
 
-    // heron: lands at the edge, stalks a fish, strikes, scatters the pond
-    const HA = () => 9.5 * K, IDLE = 0.3;
-    function heronParts(ext, spread, flap) {
-      const body = P.dark ? [152, 166, 182] : [116, 130, 146], wing = P.dark ? [118, 132, 150] : [88, 102, 120], neck = P.dark ? [230, 233, 236] : [196, 201, 206], hu = 2.3 + ext * 6.6;
-      const p = [
-        { u: hu + 0.95, v: 0, ru: 0.9, rv: 0.16, col: [232, 176, 52] },
-        { u: hu + 0.2, v: -0.27, ru: 0.1, rv: 0.1, col: [16, 16, 14], eye: true }, { u: hu + 0.2, v: 0.27, ru: 0.1, rv: 0.1, col: [16, 16, 14], eye: true },
-        { u: hu, v: 0, ru: 0.5, rv: 0.38, col: neck },
-        { u: hu - 0.5, v: 0, ru: 0.35, rv: 0.5, col: [40, 46, 58] }
-      ];
-      for (let i = 0; i < 5; i++) p.push({ u: lerp(hu - 0.8, 1.7, i / 4), v: Math.sin(i / 4 * Math.PI) * 0.7 * (1 - ext), ru: 0.38, rv: 0.34, col: neck });
-      if (spread < 0.05) { p.push({ u: -0.3, v: -0.7, ru: 1.7, rv: 0.55, col: wing }, { u: -0.3, v: 0.7, ru: 1.7, rv: 0.55, col: wing }); }
+    // heron: lands at the edge, wades, locks on, strikes, gulps its catch, then flies off
+    const HA = () => 9.5 * K, IDLE = 0.28;
+    function heronParts(h) {
+      const ext = h.ext, spread = h.spread, a0 = h.flap;
+      const body = P.dark ? [160, 176, 198] : [112, 128, 150], wing = P.dark ? [104, 120, 146] : [82, 98, 122], tipc = [26, 30, 40], neck = P.dark ? [238, 241, 245] : [204, 208, 214];
+      const hu = 2.2 + Math.max(ext, -0.2) * 6.6, hv = h.look, curl = clamp(h.curl, 0, 1) * (1 - clamp(ext, 0, 1) * 0.85);
+      const p = [];
+      p.push({ u: hu + 0.95, v: hv + hv * 0.3, ru: 0.95, rv: 0.16, rot: hv * 0.35, col: [236, 178, 52] });
+      p.push({ u: hu + 0.2, v: hv - 0.27, ru: 0.1, rv: 0.1, col: [16, 16, 14], eye: true }, { u: hu + 0.2, v: hv + 0.27, ru: 0.1, rv: 0.1, col: [16, 16, 14], eye: true });
+      p.push({ u: hu, v: hv, ru: 0.52, rv: 0.4, col: neck });
+      p.push({ u: hu - 0.75, v: hv, ru: 0.6, rv: 0.1, col: [30, 34, 46] });
+      if (h.swallow > 0) { const s = h.swallow, u = lerp(hu, 1.6, s); p.unshift({ u, v: hv * (1 - s), ru: 0.55, rv: 0.5, col: [255, 170, 150] }); }
+      for (let i = 0; i < 6; i++) {
+        const s = i / 5;
+        p.push({ u: lerp(1.6, hu - 0.5, s), v: hv * s * s + Math.sin(s * Math.PI) * curl * 0.95, ru: 0.4, rv: 0.34, col: neck });
+      }
+      if (spread < 0.05) p.push({ u: -0.3, v: -0.72, ru: 1.7, rv: 0.55, col: wing }, { u: -0.3, v: 0.72, ru: 1.7, rv: 0.55, col: wing });
       p.push({ u: 0, v: 0, ru: 1.9, rv: 1.15, col: body }, { u: -2.3, v: 0, ru: 1.0, rv: 0.45, col: wing });
       if (spread >= 0.05) {
-        const fl = 0.8 + 0.2 * Math.sin(flap), w = 0.8 + 2.2 * spread * fl;
-        p.push({ u: -3.0, v: 0, ru: 1.3, rv: 0.08, col: wing });
-        p.push({ u: -0.4, v: -w, ru: 1.3, rv: 0.5 + 2.2 * spread * fl, col: wing }, { u: -0.4, v: w, ru: 1.3, rv: 0.5 + 2.2 * spread * fl, col: wing });
+        const fl = 0.8 + 0.2 * Math.sin(a0), w = 0.8 + 2.2 * spread * fl, rw = 0.5 + 2.2 * spread * fl;
+        p.unshift({ u: -0.7, v: -(w + rw * 0.75), ru: 0.9, rv: Math.max(0.2, rw * 0.35), col: tipc }, { u: -0.7, v: w + rw * 0.75, ru: 0.9, rv: Math.max(0.2, rw * 0.35), col: tipc });
+        p.push({ u: -3.0, v: -0.18, ru: 1.3, rv: 0.07, col: wing }, { u: -3.0, v: 0.18, ru: 1.3, rv: 0.07, col: wing });
+        p.push({ u: -0.4, v: -w, ru: 1.3, rv: rw, col: wing }, { u: -0.4, v: w, ru: 1.3, rv: rw, col: wing });
       }
       return p;
     }
-    const heronTip = h => (2.3 + h.ext * 6.6 + 1.85) * HA();
+    const heronUV = (h, u, v) => { const a = HA(), c = Math.cos(h.a), s = Math.sin(h.a); return { x: h.x + c * u * a - s * v * a, y: h.y + s * u * a + c * v * a }; };
     function heronTarget() {
-      const h = heron, n = count(), c = [];
-      for (let i = 0; i < n; i++) { const f = fish[i]; if (f.seen > 0.5 && f.species !== "turtle" && !f.air) c.push({ f, x: headX(f), y: headY(f) }); }
-      for (const fr of fry) if (!(fr.gone > t)) c.push({ fr, x: fr.x, y: fr.y });
-      let best = null, bd = 320 * K;
-      const sa = h.spot ? h.spot.a : h.a;
+      const h = heron, n = count(), c = [], sa = h.spot ? h.spot.a : h.a;
+      for (let i = 0; i < n; i++) { const f = fish[i]; if (f.seen > 0.5 && f.species !== "turtle" && !f.air && f.flee < 0.1) c.push({ f, x: headX(f), y: headY(f), w: 1 }); }
+      for (const fr of fry) if (!(fr.gone > t)) c.push({ fr, x: fr.x, y: fr.y, w: 1.9 });
+      let best = null, bs = 0;
       for (const o of c) {
-        const d = Math.hypot(o.x - h.x, o.y - h.y);
         if (o.x < 40 || o.x > vw - 40 || o.y < 40 || o.y > vh - 40) continue;
+        const d = Math.hypot(o.x - h.x, o.y - h.y);
+        if (d > 340 * K || d < 30 * K) continue;
         const da = Math.atan2(Math.sin(Math.atan2(o.y - h.y, o.x - h.x) - sa), Math.cos(Math.atan2(o.y - h.y, o.x - h.x) - sa));
         if (Math.abs(da) > 1.0) continue;
-        if (d < bd && d > 30 * K) { bd = d; best = o; }
+        const sc = o.w * (1 - d / (340 * K)) * (1 - Math.abs(da) * 0.4) + rnd() * 0.15;
+        if (sc > bs) { bs = sc; best = o; }
       }
       return best;
     }
+    function heronAim(o) {
+      if (o.f) { const sp = o.f.cruise * (0.65 + 0.7 * o.f.beat) * K * 0.3; return { x: headX(o.f) + Math.cos(o.f.a) * sp, y: headY(o.f) + Math.sin(o.f.a) * sp }; }
+      return { x: o.fr.x + (o.fr.vx || 0) * 0.25, y: o.fr.y + (o.fr.vy || 0) * 0.25 };
+    }
+    const turnTo = (h, ang, rate, dt, lim) => {
+      const da = Math.atan2(Math.sin(ang - h.a), Math.cos(ang - h.a));
+      h.a += da * Math.min(1, dt * rate);
+      if (h.spot) { const sd = Math.atan2(Math.sin(h.a - h.spot.a), Math.cos(h.a - h.spot.a)); if (Math.abs(sd) > lim) h.a = h.spot.a + Math.sign(sd) * lim; }
+      return da;
+    };
     function stepHeron(dt) {
       if (!Qn().fx) { heron = null; return; }
-      const h = heron || (heron = { st: "away", until: t + rr(20, 40), x: 0, y: 0, a: 0, spread: 0, ext: 0, flap: 0, strikes: 0, max: 1, foot: 0, hold: 0, tgt: null, standUntil: 0, leaveAt: 0, leaveT: 0, sT: 0, struck: false, spot: null });
+      const h = heron || (heron = { st: "away", until: t + rr(20, 40), x: 0, y: 0, a: 0, spread: 0, ext: 0, curl: 0.8, look: 0, bob: 0, swallow: 0, flap: 0, strikes: 0, max: 1, foot: 0, side: 1, stepPh: 0, hold: 0, tgt: null, standUntil: 0, leaveAt: 0, leaveT: 0, sT: 0, struck: false, spot: null, seed: rnd() * 6.28, imp: null, gulpT: 0 });
       const a = HA(), dx = Math.cos(h.a), dy = Math.sin(h.a);
       h.flap += dt * 10;
+      const ease = (k, v) => { h[k] += (v - h[k]) * Math.min(1, dt * 5); };
+      const footRing = (big) => { const side = (h.side = -h.side), f = heronUV(h, 0.9, side * 0.7); rings.push({ x: f.x, y: f.y, born: t, k: K * (big ? 0.6 : 0.42), small: true }); };
       if (h.st === "away") {
         h.spread = 0; h.ext = 0;
         if (t < h.until) return;
-        for (let tries = 0; tries < 8; tries++) {
-          const e = (rnd() * 4) | 0, f = rr(0.15, 0.85), inset = 42 * K;
-          const sp = e === 0 ? { x: inset, y: f * vh, a: 0 } : e === 1 ? { x: vw - inset, y: f * vh, a: Math.PI } : e === 2 ? { x: f * vw, y: inset, a: Math.PI / 2 } : { x: f * vw, y: vh - inset, a: -Math.PI / 2 };
-          if (inBoxes(sp.x, sp.y, 110 * K)) continue;
-          h.spot = sp; h.a = sp.a; h.x = sp.x - Math.cos(sp.a) * 230 * K; h.y = sp.y - Math.sin(sp.a) * 230 * K;
-          h.st = "fly"; h.spread = 1; h.strikes = 0; h.max = 1 + ((rnd() * 3) | 0); h.leaveAt = t + rr(40, 70); h.tgt = null;
-          return;
+        {
+          const cand = [];
+          for (let tries = 0; tries < 12; tries++) {
+            const e = (rnd() * 4) | 0, f = rr(0.12, 0.88), inset = 42 * K;
+            const sp = e === 0 ? { x: inset, y: f * vh, a: 0 } : e === 1 ? { x: vw - inset, y: f * vh, a: Math.PI } : e === 2 ? { x: f * vw, y: inset, a: Math.PI / 2 } : { x: f * vw, y: vh - inset, a: -Math.PI / 2 };
+            if (inBoxes(sp.x, sp.y, 110 * K)) continue;
+            if (duck && Math.hypot(duck.x - sp.x, duck.y - sp.y) < 140 * K) continue;
+            cand.push(sp);
+          }
+          if (cand.length) {
+            let sp = cand[0];
+            const live = fry.filter(fr => !(fr.gone > t));
+            if (live.length && rnd() < 0.75) {
+              let mx = 0, my = 0; for (const fr of live) { mx += fr.x; my += fr.y; } mx /= live.length; my /= live.length;
+              let bd = 1e9; for (const c of cand) { const d = Math.hypot(c.x - mx, c.y - my); if (d < bd) { bd = d; sp = c; } }
+            } else sp = cand[(rnd() * cand.length) | 0];
+            h.spot = sp; h.a = sp.a; h.x = sp.x - Math.cos(sp.a) * 230 * K; h.y = sp.y - Math.sin(sp.a) * 230 * K;
+            h.st = "fly"; h.spread = 1; h.strikes = 0; h.max = 1 + ((rnd() * 3) | 0); h.leaveAt = t + rr(40, 70); h.tgt = null; h.swallow = 0; h.curl = 0.2; h.look = 0;
+            return;
+          }
         }
         h.until = t + 8;
       } else if (h.st === "fly") {
         const d = Math.hypot(h.spot.x - h.x, h.spot.y - h.y), sp = Math.min(150 * K, 30 * K + d * 1.6);
-        h.x += dx * sp * dt; h.y += dy * sp * dt; h.spread = sstep(0, 70 * K, d);
-        if (d < 3 * K) { h.x = h.spot.x; h.y = h.spot.y; h.spread = 0; h.ext = 0; h.st = "stand"; h.standUntil = t + rr(3, 6); rings.push({ x: h.x + dx * a * 0.4, y: h.y + dy * a * 0.4, born: t, k: K * 0.5, small: true }); }
+        h.x += dx * sp * dt; h.y += dy * sp * dt; h.spread = sstep(0, 70 * K, d); h.ext = 0;
+        if (d < 3 * K) {
+          h.x = h.spot.x; h.y = h.spot.y; h.spread = 0; h.st = "stand"; h.standUntil = t + rr(3, 6);
+          for (const sd of [-1, 1]) { const f = heronUV(h, 0.7, sd * 0.8); rings.push({ x: f.x, y: f.y, born: t, k: K * 0.7, small: false }); }
+          spray(h.x + dx * a, h.y + dy * a, 6, 20);
+        }
       } else if (h.st === "stand") {
-        h.ext += (IDLE - h.ext) * Math.min(1, dt * 4);
+        h.look = Math.sin(t * 0.7 + h.seed) * 0.5 + Math.sin(t * 1.9 + h.seed * 2) * 0.15;
+        ease("ext", IDLE); ease("curl", 0.85); h.bob = 0;
         h.foot -= dt;
-        if (h.foot <= 0) { h.foot = rr(2.2, 3.4); rings.push({ x: h.x + dx * a * 0.5 - dy * a * 0.4, y: h.y + dy * a * 0.5 + dx * a * 0.4, born: t, k: K * 0.35, small: true, tiny: true }); }
-        if (t > h.standUntil) {
-          if (h.strikes >= h.max || t > h.leaveAt) { h.st = "leave"; h.leaveT = t; }
-          else { h.tgt = heronTarget(); if (h.tgt) { h.st = "stalk"; h.stalkUntil = t + 9; } else h.standUntil = t + rr(2, 4); }
+        if (h.foot <= 0) { h.foot = rr(2.2, 3.4); footRing(false); }
+        h.scan = (h.scan || 0) - dt;
+        if (h.strikes >= h.max || t > h.leaveAt) { if (t > h.standUntil) { h.st = "leave"; h.leaveT = t; } }
+        else if (h.scan <= 0 && t > h.standUntil - 2.2) {
+          h.scan = 0.2;
+          const o = heronTarget();
+          if (o) {
+            const p = heronAim(o), d = Math.hypot(p.x - h.x, p.y - h.y), da = Math.atan2(Math.sin(Math.atan2(p.y - h.y, p.x - h.x) - h.a), Math.cos(Math.atan2(p.y - h.y, p.x - h.x) - h.a));
+            h.tgt = o; h.stepPh = 0; h.stalkUntil = t + 7;
+            if (d <= 9.4 * a) { h.st = "aim"; h.sT = 0; } else if (d < 240 * K) h.st = "stalk";
+          }
         }
       } else if (h.st === "stalk") {
-        const o = h.tgt, tx = o.f ? headX(o.f) : o.fr.x, ty = o.f ? headY(o.f) : o.fr.y, d = Math.hypot(tx - h.x, ty - h.y);
-        const gone = (o.f && (o.f.seen < 0.5 || o.f.air)) || (o.fr && o.fr.gone > t);
-        if (gone || tx < 30 || tx > vw - 30 || ty < 30 || ty > vh - 30 || d > 360 * K || t > h.stalkUntil || inBoxes(h.x + dx * 30 * K, h.y + dy * 30 * K, 30 * K)) { h.st = "stand"; h.standUntil = t + rr(2, 4); return; }
-        const da = Math.atan2(Math.sin(Math.atan2(ty - h.y, tx - h.x) - h.a), Math.cos(Math.atan2(ty - h.y, tx - h.x) - h.a));
-        h.a += da * Math.min(1, dt * 1.6);
-        { const sd = Math.atan2(Math.sin(h.a - h.spot.a), Math.cos(h.a - h.spot.a)); if (Math.abs(sd) > 1.0) h.a = h.spot.a + Math.sign(sd) * 1.0; }
-        h.ext += (IDLE - h.ext) * Math.min(1, dt * 4);
-        if (d > 8.4 * a) { h.x += dx * 8 * K * dt; h.y += dy * 8 * K * dt; }
-        h.foot -= dt;
-        if (h.foot <= 0) { h.foot = 0.9; rings.push({ x: h.x + dx * a * 0.5, y: h.y + dy * a * 0.5, born: t, k: K * 0.4, small: true, tiny: true }); }
-        if (d <= 8.6 * a && Math.abs(da) < 0.25) { h.st = "strike"; h.sT = 0; h.struck = false; }
+        h.scan = (h.scan || 0) - dt;
+        if (h.scan <= 0) { h.scan = 0.3; const nt = heronTarget(); if (nt) h.tgt = nt; }
+        const o = h.tgt, p = heronAim(o), d = Math.hypot(p.x - h.x, p.y - h.y);
+        const gone = (o.f && (o.f.seen < 0.5 || o.f.air || o.f.flee > 0.3)) || (o.fr && o.fr.gone > t);
+        const nearDuck = duck && Math.hypot(duck.x - (h.x + dx * 40 * K), duck.y - (h.y + dy * 40 * K)) < 70 * K;
+        if (gone || nearDuck || p.x < 30 || p.x > vw - 30 || p.y < 30 || p.y > vh - 30 || d > 300 * K || t > h.stalkUntil || inBoxes(h.x + dx * 30 * K, h.y + dy * 30 * K, 30 * K)) { h.st = "stand"; h.standUntil = t + rr(2, 4); return; }
+        const da = turnTo(h, Math.atan2(p.y - h.y, p.x - h.x), 1.8, dt, 1.0);
+        h.look = clamp(da * 1.1, -0.7, 0.7); ease("curl", 1); ease("ext", 0.12);
+        if (d > 9.0 * a) {
+          const sp = 10 * K; h.x += dx * sp * dt; h.y += dy * sp * dt;
+          const ph0 = h.stepPh; h.stepPh += dt * 1.25;
+          h.bob = Math.sin(h.stepPh * Math.PI * 2) * 1.2 * K;
+          if (Math.floor(h.stepPh) > Math.floor(ph0)) footRing(true);
+        }
+        if (d <= 9.4 * a && Math.abs(da) < 0.3) { h.st = "aim"; h.sT = 0; }
+      } else if (h.st === "aim") {
+        h.sT += dt;
+        const o = h.tgt, p = heronAim(o);
+        turnTo(h, Math.atan2(p.y - h.y, p.x - h.x), 6, dt, 1.0);
+        ease("ext", -0.15); ease("curl", 1); h.look = lerp(h.look, 0, Math.min(1, dt * 6)); h.bob = 0;
+        if (h.sT > 0.38) {
+          const d = Math.hypot(p.x - h.x, p.y - h.y), full = (2.2 + 6.6 + 1.85) * a;
+          h.imp = { dist: clamp(d, 4 * a, full), aimx: p.x, aimy: p.y };
+          h.extHit = clamp((h.imp.dist / a - 2.2 - 1.85) / 6.6, 0, 1);
+          h.st = "strike"; h.sT = 0; h.struck = false; h.ext0 = h.ext;
+        }
       } else if (h.st === "strike") {
         h.sT += dt;
-        h.ext = IDLE + (1 - IDLE) * (h.sT < 0.14 ? sstep(0, 0.14, h.sT) : h.sT < 0.26 ? 1 : 1 - sstep(0.26, 0.68, h.sT));
-        if (!h.struck && h.sT >= 0.14) {
+        if (h.sT < 0.12) h.ext = lerp(h.ext0, h.extHit, sstep(0, 0.12, h.sT));
+        else if (h.sT < 0.24) h.ext = h.extHit;
+        else h.ext = lerp(h.extHit, IDLE, sstep(0.24, 0.7, h.sT));
+        h.curl = lerp(h.curl, 0, Math.min(1, dt * 14));
+        if (!h.struck && h.sT >= 0.12) {
           h.struck = true;
-          const tip = heronTip(h), tx = h.x + dx * tip, ty = h.y + dy * tip, reach = 300 * K;
+          const tx = h.x + dx * h.imp.dist, ty = h.y + dy * h.imp.dist, reach = 300 * K;
           rings.push({ x: tx, y: ty, born: t, k: K * 0.9, small: false }); stamp(tx, ty, 3, 0.8); spray(tx, ty, 9, 28);
           for (let j = 0; j < 4; j++) bubbles.push({ x: tx + rr(-8, 8) * K, y: ty + rr(-6, 6) * K, born: t + j * 0.08 });
           const n = count();
@@ -1776,25 +1880,42 @@
             const f = fish[i], hx = headX(f), hy = headY(f), d = Math.hypot(hx - tx, hy - ty);
             if (d < reach) { f.flee = Math.max(f.flee, 1 - d / reach * 0.7); f.fleeA = Math.atan2(hy - ty, hx - tx); }
           }
-          let best = null, bd = 60 * K;
+          let best = null, bd = 55 * K;
           for (const fr of fry) { if (fr.gone > t) continue; const d = Math.hypot(fr.x - tx, fr.y - ty); if (d < bd) { bd = d; best = fr; } }
-          if (best && rnd() < 0.6) { best.gone = t + rr(40, 70); h.hold = t + 2.6; }
+          if (best && rnd() < 0.65) { best.gone = t + rr(40, 70); h.hold = 1; h.gulpT = t; }
         }
-        if (h.sT > 0.7) { h.ext = IDLE; h.strikes++; h.st = "stand"; h.standUntil = t + rr(2.5, 4); }
+        if (h.sT > 0.7) {
+          h.strikes++;
+          if (h.hold) { h.st = "gulp"; h.sT = 0; } else { h.st = "shake"; h.sT = 0; }
+        }
+      } else if (h.st === "shake") {
+        h.sT += dt; h.look = Math.sin(h.sT * 22) * 0.55 * (1 - h.sT / 0.6); ease("ext", IDLE); ease("curl", 0.6);
+        if (h.sT > 0.6) { h.look = 0; h.st = "stand"; h.standUntil = t + rr(2.5, 4); }
+      } else if (h.st === "gulp") {
+        h.sT += dt; ease("curl", 0.3); h.look = 0;
+        h.ext = IDLE + 0.18 * sstep(0, 0.5, h.sT);
+        h.swallow = h.sT < 0.6 ? 0 : sstep(0.6, 2.0, h.sT);
+        if (h.sT > 2.1) { h.swallow = 0; h.hold = 0; h.max = h.strikes; h.st = "stand"; h.standUntil = t + 1.5; }
       } else if (h.st === "leave") {
-        const u = t - h.leaveT, sp = Math.min(170 * K, 20 * K + u * 230 * K);
-        h.spread = Math.min(1, u / 0.45); h.ext = 0;
-        if (u > 0.2) { h.x += dx * sp * dt; h.y += dy * sp * dt; }
-        if (h.x < -260 * K || h.x > vw + 260 * K || h.y < -260 * K || h.y > vh + 260 * K) { h.st = "away"; h.until = t + rr(90, 180); }
+        const u = t - h.leaveT, sp = Math.min(170 * K, 20 * K + Math.max(0, u - 0.3) * 230 * K);
+        h.look = 0; h.bob = 0;
+        if (u < 0.3) { ease("ext", -0.1); ease("curl", 1); h.spread = 0; }
+        else {
+          if (!h.lifted) { h.lifted = true; for (const sd of [-1, 1]) { const f = heronUV(h, 0.7, sd * 0.8); rings.push({ x: f.x, y: f.y, born: t, k: K * 0.8, small: false }); } spray(h.x, h.y, 8, 26); }
+          h.spread = Math.min(1, (u - 0.3) / 0.45); h.ext = lerp(h.ext, 0, Math.min(1, dt * 8)); h.curl = lerp(h.curl, 0.2, Math.min(1, dt * 4));
+          h.x += dx * sp * dt; h.y += dy * sp * dt;
+        }
+        if (h.x < -260 * K || h.x > vw + 260 * K || h.y < -260 * K || h.y > vh + 260 * K) { h.st = "away"; h.lifted = false; h.until = t + rr(90, 180); }
       }
     }
     function drawHeron() {
       const h = heron;
       if (!h || h.st === "away") return;
-      const a = HA(), parts = heronParts(h.ext, h.spread, h.flap), lift = h.spread * 14 * K, reach = h.spread > 0.05 ? 6.5 : 4.6 + 8 * h.ext;
-      paintCritter(parts, h.x + 3 + lift * 0.6, h.y + 4 + lift, h.a, a, 1 - 0.35 * h.spread, true, reach);
-      paintCritter(parts, h.x, h.y - lift * 0.25, h.a, a, 1, false, reach);
-      if (t < h.hold) { const tip = heronTip(h) + a * 0.4; put(126, dayNight([255, 170, 120], [200, 90, 50]), h.x + Math.cos(h.a) * tip, h.y + Math.sin(h.a) * tip, 0.95); }
+      const a = HA(), parts = heronParts(h), lift = h.spread * 14 * K, reach = h.spread > 0.05 ? 6.5 : 5 + 8 * Math.max(0, h.ext);
+      const bx = h.x + Math.cos(h.a) * h.bob, by = h.y + Math.sin(h.a) * h.bob;
+      paintCritter(parts, bx + 3 + lift * 0.6, by + 4 + lift, h.a, a, 1 - 0.35 * h.spread, true, reach);
+      paintCritter(parts, bx, by - lift * 0.25, h.a, a, 1, false, reach);
+      if (h.hold && h.swallow === 0 && h.st !== "stand") { const hu = 2.2 + Math.max(h.ext, 0) * 6.6, tp = heronUV(h, hu + 1.9, h.look); put(126, dayNight([255, 170, 120], [200, 90, 50]), tp.x, tp.y, 0.95); }
     }
 
     // koi leap: a koi launches out of the water, arcs, and lands with a big splash
@@ -1871,10 +1992,11 @@
       const al = clamp((P.night - 0.1) * 2.2, 0, 1), pool = pack([255, 176, 84]), edge = pack([214, 98, 40]), core = pack([255, 214, 120]);
       for (const l of lanterns) {
         const f = Math.min(1, l.age * 0.4) * al, fl = 0.88 + 0.12 * Math.sin(t * 5.1 + l.ph * 2) * Math.sin(t * 2.3 + l.ph), R = 7, pc = Math.floor(l.x / cw), pr = Math.floor(l.y / ch);
-        for (let dr = -R; dr <= R; dr++) for (let dc = -R; dc <= R; dc++) {
-          const d = Math.hypot(dc, dr * ch / cw);
-          if (d > R || (dc >= -1 && dc <= 1 && dr >= -1 && dr <= 1)) continue;
-          putTile(pool, (pc + dc) * cw + cw / 2, (pr + dr) * ch + ch / 2, f * fl * 0.34 * (1 - d / R) ** 2);
+        {
+          const gx = (pc + 0.5) * cw, gy = (pr + 0.5) * ch, gr = R * cw * 1.25, g = ctx.createRadialGradient(gx, gy, 2, gx, gy, gr), a0 = f * fl;
+          g.addColorStop(0, `rgba(255,170,80,${0.42 * a0})`); g.addColorStop(0.35, `rgba(255,130,50,${0.16 * a0})`); g.addColorStop(1, "rgba(255,110,30,0)");
+          ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = 1; ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(gx, gy, gr, 0, 6.2832); ctx.fill(); ctx.restore();
         }
         for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) putTile(dc === 0 && dr !== -1 ? core : edge, (pc + dc) * cw + cw / 2, (pr + dr) * ch + ch / 2, f * (dc === 0 ? 0.98 : 0.85) * fl);
         put(43, pack([140, 60, 24]), l.x, l.y, f * 0.8);
@@ -1922,15 +2044,39 @@
         }
         return false;
       };
+      if (c1 < c0 || r1 < r0) return;
+      const W = c1 - c0 + 1, H = r1 - r0 + 1, nA = new Uint8Array(W * H), fA = new Int16Array(W * H), uA = new Float32Array(W * H), vA = new Float32Array(W * H);
       for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
-        const x = c * cw, y = r * ch, dm = alpha;
+        const x = c * cw, y = r * ch, kk = (r - r0) * W + (c - c0);
         let n = 0, first = -1, fnu = 0, fnv = 0;
         for (let q = 0; q < 10; q += 2) {
           if (!probe(x + (q === 0 ? 0.5 : SUB[q - 2]) * cw, y + (q === 0 ? 0.5 : SUB[q - 1]) * ch)) continue;
           n++;
           if (first < 0 || q === 0) { first = probeN.q; fnu = probeN.nu; fnv = probeN.nv; }
         }
+        nA[kk] = n; fA[kk] = first; uA[kk] = fnu; vA[kk] = fnv;
+      }
+      if (!shadowOnly && !pure) {
+        ctx.globalAlpha = (P.dark ? 0.6 : 0.68) * alpha;
+        for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+          const kk = (r - r0) * W + (c - c0);
+          if (nA[kk]) continue;
+          let src = -1;
+          for (let q = 0; q < 4 && src < 0; q++) {
+            const nc = c + (q === 0 ? -1 : q === 1 ? 1 : 0), nr = r + (q === 2 ? -1 : q === 3 ? 1 : 0);
+            if (nc < c0 || nc > c1 || nr < r0 || nr > r1) continue;
+            const nk = (nr - r0) * W + (nc - c0);
+            if (nA[nk] >= 2 && !parts[fA[nk]].eye) src = fA[nk];
+          }
+          if (src < 0) continue;
+          ctx.fillStyle = css(pack(outlineOf(parts[src].col)));
+          const ox = sn(c * cw + gap), oy = sn(r * ch + gap); ctx.fillRect(ox, oy, sn(c * cw + cw - gap) - ox, sn(r * ch + ch - gap) - oy);
+        }
+      }
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+        const x = c * cw, y = r * ch, dm = alpha, kk = (r - r0) * W + (c - c0), n = nA[kk];
         if (!n) continue;
+        const first = fA[kk], fnu = uA[kk], fnv = vA[kk];
         const m = parts[first], cover = n / 5;
         if (shadowOnly) {
           if (!pure) { ctx.globalAlpha = (P.dark ? 0.38 : 0.12) * dm * Math.min(1, cover * 1.5); ctx.fillStyle = shadeFill; ctx.fillRect(sn(x + gap + cw * 0.35), sn(y + gap + ch * 0.35), cw - 2 * gap, ch - 2 * gap); }
@@ -2083,16 +2229,16 @@
     }
 
     function duckParts() {
-      const body = [158, 120, 82], wing = [128, 104, 84];
+      const white = [246, 244, 234], wing = [208, 206, 192], k = [16, 16, 14];
       return [
-        { u: 2.4, v: -0.42, ru: 0.16, rv: 0.16, col: [16, 16, 14], eye: true }, { u: 2.4, v: 0.42, ru: 0.16, rv: 0.16, col: [16, 16, 14], eye: true },
-        { u: 3.0, v: 0, ru: 0.6, rv: 0.44, col: [236, 178, 52] },
-        { u: 2.2, v: 0, ru: 0.85, rv: 0.74, col: [32, 118, 88] },
-        { u: 1.55, v: 0, ru: 0.22, rv: 0.72, col: [238, 234, 224] },
-        { u: -0.5, v: -0.62, ru: 0.28, rv: 0.2, col: [58, 86, 168] }, { u: -0.5, v: 0.62, ru: 0.28, rv: 0.2, col: [58, 86, 168] },
-        { u: -0.1, v: -0.55, ru: 1.15, rv: 0.45, col: wing }, { u: -0.1, v: 0.55, ru: 1.15, rv: 0.45, col: wing },
-        { u: 0, v: 0, ru: 2.0, rv: 1.25, col: body },
-        { u: -2.1, v: 0, ru: 0.6, rv: 0.45, col: [60, 50, 44] }
+        { u: 2.45, v: -0.45, ru: 0.17, rv: 0.17, col: k, eye: true }, { u: 2.45, v: 0.45, ru: 0.17, rv: 0.17, col: k, eye: true },
+        { u: 3.25, v: 0, ru: 0.8, rv: 0.52, col: [255, 148, 28] },
+        { u: 2.3, v: 0, ru: 0.95, rv: 0.85, col: white },
+        { u: 1.45, v: 0, ru: 0.55, rv: 0.8, col: white },
+        { u: -0.9, v: -0.62, ru: 0.32, rv: 0.22, col: [58, 104, 196] }, { u: -0.9, v: 0.62, ru: 0.32, rv: 0.22, col: [58, 104, 196] },
+        { u: -0.2, v: -0.6, ru: 1.45, rv: 0.55, col: wing }, { u: -0.2, v: 0.6, ru: 1.45, rv: 0.55, col: wing },
+        { u: 0, v: 0, ru: 2.1, rv: 1.35, col: white },
+        { u: -2.25, v: 0, ru: 0.7, rv: 0.5, col: [176, 172, 156] }
       ];
     }
     function stepDuck(dt) {
@@ -2108,7 +2254,33 @@
         const b = lastBoxes[j], m2 = 70 * K, dx = Math.max(b.left - m2 - d.x, 0, d.x - b.right - m2), dy = Math.max(b.top - m2 - d.y, 0, d.y - b.bottom - m2);
         if (dx === 0 && dy === 0) { let da = Math.atan2(d.y - (b.top + b.bottom) / 2, d.x - (b.left + b.right) / 2) - d.a; da = Math.atan2(Math.sin(da), Math.cos(da)); steer = da * 2.2; }
       }
+      {
+        let rx = 0, ry = 0, hpx = 0, hpy = 0;
+        const R = 105 * K, hardR = 60 * K, MID = N >> 1;
+        for (const f of fish) {
+          if (f.seen < 0.3) continue;
+          const fx = headX(f), fy = headY(f);
+          for (let q = 0; q < 3; q++) {
+            const idx = q === 0 ? 0 : q === 1 ? MID : N - 1;
+            const dx = d.x - (fx + f.nodes[idx * 2] * K), dy = d.y - (fy + f.nodes[idx * 2 + 1] * K), dd = Math.hypot(dx, dy);
+            if (dd > 1 && dd < R) { const w = (1 - dd / R) / dd; rx += dx * w; ry += dy * w; }
+            if (dd > 1 && dd < hardR) { const w = (hardR - dd) / dd * 2.2; hpx += dx * w; hpy += dy * w; }
+          }
+        }
+        if (heron && heron.st !== "away" && heron.st !== "fly" && heron.st !== "leave") {
+          const dx = d.x - heron.x, dy = d.y - heron.y, dd = Math.hypot(dx, dy), HR = 150 * K;
+          if (dd > 1 && dd < HR) { const w = (1 - dd / HR) / dd * 1.5; rx += dx * w; ry += dy * w; }
+          if (dd > 1 && dd < HR * 0.5) { const w = (HR * 0.5 - dd) / dd * 2.2; hpx += dx * w; hpy += dy * w; }
+        }
+        if (rx || ry) { const away = Math.atan2(ry, rx); let da = Math.atan2(Math.sin(away - d.a), Math.cos(away - d.a)); steer += clamp(da * 2.0, -1.8, 1.8); }
+        d.x += hpx * dt; d.y += hpy * dt;
+      }
       d.a += steer * dt; d.x += Math.cos(d.a) * sp * dt; d.y += Math.sin(d.a) * sp * dt;
+      d.ring = (d.ring || 0) - dt;
+      if (d.ring <= 0) {
+        d.ring = 0.55;
+        for (const sd of [-0.4, 0.4]) rings.push({ x: d.x - Math.cos(d.a + sd) * 20 * K, y: d.y - Math.sin(d.a + sd) * 20 * K, born: t, k: K * 0.38, small: true, tiny: true });
+      }
       d.wake -= dt;
       if (d.wake <= 0) {
         d.wake = 0.2;
@@ -2119,7 +2291,7 @@
     function drawDuck() {
       const d = duck;
       if (!d) return;
-      const a = 8.5 * K, parts = duckParts(), bob = Math.sin(t * 1.4) * 0.8;
+      const a = 9.5 * K, parts = duckParts(), bob = Math.sin(t * 1.4) * 0.8;
       paintCritter(parts, d.x + 3, d.y + 4, d.a, a, 1, true);
       paintCritter(parts, d.x, d.y + bob, d.a, a, 1, false);
     }
@@ -2384,7 +2556,7 @@
       get time() { return t; },
 
       get fish() { return fish; },
-      get life() { return { heron, leap: leap && { u: leap.u, f: leap.f.variety }, ducklings: ducklings.length, striders: striders.length, lanterns: lanterns.length, dragon, frog, duck, fry, drift: drift.length, flies: flies.length, weather: weatherNow, quality: Qn().name, pads: pads.map(p => ({ open: +p.open.toFixed(2), lotus: p.lotus, variant: p.variant })) }; },
+      get life() { return { K, fishList: fish.slice(0, count()).map(f => { const MID = N >> 1; return { sp: f.species, pts: [[headX(f), headY(f)], [headX(f) + f.nodes[MID * 2] * K, headY(f) + f.nodes[MID * 2 + 1] * K], [headX(f) + f.nodes[(N - 1) * 2] * K, headY(f) + f.nodes[(N - 1) * 2 + 1] * K]] }; }), heron, leap: leap && { u: leap.u, f: leap.f.variety }, ducklings: ducklings.length, striders: striders.length, lanterns: lanterns.length, dragon, frog, duck, fry, drift: drift.length, flies: flies.length, weather: weatherNow, quality: Qn().name, pads: pads.map(p => ({ open: +p.open.toFixed(2), lotus: p.lotus, variant: p.variant })) }; },
       get food() { return food; },
       get stats() {
         return {
