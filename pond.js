@@ -129,8 +129,11 @@
     if (f.variety === "turtle") {
       if (across < 0 || across > 0.8) return 1;
 
-      const ss = (s - 0.16) / 0.58, zone = across < 0.36 ? 0 : 1, idx = zone ? Math.floor(ss * 4 + (vn > 0 ? 0.5 : 0)) : Math.floor(ss * 5);
-      return (zone + idx) & 1 ? 2 : 0;
+      const ss = (s - 0.16) / 0.58, fr = x => x - Math.floor(x);
+      const zone = across < 0.36 ? 0 : across < 0.62 ? 1 : 2;
+      const q = zone === 0 ? ss * 5 : zone === 1 ? ss * 4 + (vn > 0 ? 0.5 : 0) : ss * 9 + (vn > 0 ? 0.5 : 0);
+      if (fr(q) < (zone === 2 ? 0.2 : 0.14) || Math.abs(across - 0.36) < 0.035 || Math.abs(across - 0.62) < 0.03) return 2;
+      return (zone + Math.floor(q)) & 1 ? 1 : 0;
     }
     if (f.variety === "ogon") return 1;
     if (f.variety === "asagi") return across < 0.58 && s < f.sp.bodyEnd * 0.92 ? 2 : 1;
@@ -163,7 +166,7 @@
 
   const ROSTER = [
     { species: "koi",       variety: "kohaku",  colour: "course" },
-    { species: "ryukin",    variety: "ogon",    colour: "vermilion" },
+    { species: "ryukin",    variety: "sanke",   colour: "vermilion" },
     { species: "koi",       variety: "sanke",   colour: "vermilion" },
     { species: "turtle",    variety: "turtle",  colour: "turtle" },
     { species: "butterfly", variety: "kohaku",  colour: "sakura" },
@@ -447,11 +450,11 @@
       for (const p of menu) p.claim = 0;
       const n = count();
       const others = [];
-      if (duck) { const dc = Math.cos(duck.a), ds = Math.sin(duck.a); others.push(duck.x, duck.y, 125 * k, duck.x - dc * 16 * k, duck.y - ds * 16 * k, 105 * k); }
-      for (const dl of ducklings) others.push(dl.x, dl.y, 70 * k);
+      if (duck) { const dc = Math.cos(duck.a), ds = Math.sin(duck.a); others.push(duck.x, duck.y, 150 * k, duck.x - dc * 22 * k, duck.y - ds * 22 * k, 125 * k); }
+      for (const dl of ducklings) others.push(dl.x, dl.y, 90 * k);
       if (heron && heron.st !== "away" && heron.st !== "fly" && heron.st !== "leave") {
         const hc = Math.cos(heron.a), hs = Math.sin(heron.a);
-        others.push(heron.x, heron.y, 75 * k, heron.x + hc * 28 * k, heron.y + hs * 28 * k, 55 * k);
+        others.push(heron.x, heron.y, 90 * k, heron.x + hc * 34 * k, heron.y + hs * 34 * k, 65 * k);
       }
       if (lurePos && !menu.length) {
         const keep = lureFish && fish.indexOf(lureFish) < n && lureFish.seen > 0.5 && lureFish.species !== "turtle" && lureFish.flee <= 0.05 && !lureFish.meal
@@ -1541,32 +1544,21 @@
       const wingVn = P.dark ? [160, 220, 240] : [ 90, 150, 180];
       const eyeC   = [32, 32, 32];
 
+      const eyeBig = P.dark ? [30, 160, 210] : [18, 96, 150], fw = flying && fl ? 0.35 : 1;
       const parts = [
-
-        { u: 2.1, v: -0.55, ru: 0.35, rv: 0.35, col: eyeC,   eye: true },
-        { u: 2.1, v:  0.55, ru: 0.35, rv: 0.35, col: eyeC,   eye: true },
-
-        { u: 1.9, v: 0,     ru: 0.65, rv: 0.60, col: headC },
-
-        { u: 0.9, v: 0,     ru: 0.80, rv: 0.72, col: bodyC },
-
-        { u: -0.3, v: 0,    ru: 0.65, rv: 0.52, col: bodyC  },
-        { u: -1.4, v: 0,    ru: 0.52, rv: 0.38, col: bodyDk },
-        { u: -2.3, v: 0,    ru: 0.38, rv: 0.26, col: bodyDk },
-        { u: -3.0, v: 0,    ru: 0.24, rv: 0.18, col: bodyDk },
-
-        { u: 0.65, v: -1.35, ru: 1.15, rv: 0.28, col: wingC,  rot:  0.18 },
-        { u: 0.65, v:  1.35, ru: 1.15, rv: 0.28, col: wingC,  rot: -0.18 },
-
-        { u: 0.1, v: -1.1, ru: 0.9, rv: 0.22,  col: wingVn, rot:  0.22 },
-        { u: 0.1, v:  1.1, ru: 0.9, rv: 0.22,  col: wingVn, rot: -0.22 },
+        { u: 2.15, v: -0.55, ru: 0.42, rv: 0.42, col: eyeBig, eye: true }, { u: 2.15, v: 0.55, ru: 0.42, rv: 0.42, col: eyeBig, eye: true },
+        { u: 1.95, v: 0, ru: 0.62, rv: 0.58, col: headC, gloss: true },
+        { u: 0.95, v: 0, ru: 0.85, rv: 0.75, col: bodyC, gloss: true, tex: "band" }
       ];
-
-      if (flying && fl) {
-        parts[8].rv  = 0.11; parts[9].rv  = 0.11;
-        parts[10].rv = 0.09; parts[11].rv = 0.09;
+      for (let i = 0; i < 6; i++) parts.push({ u: -0.2 - i * 0.8, v: 0, ru: 0.5 - i * 0.04, rv: 0.42 - i * 0.05, col: i % 2 ? bodyDk : bodyC });
+      for (const sd of [-1, 1]) {
+        parts.push({ u: 0.85, v: sd * 1.62, ru: 1.4, rv: 0.4 * fw, rot: -sd * 0.2, col: wingC, fin: true, root: [0.85, sd * 0.45] });
+        parts.push({ u: 0.05, v: sd * 1.58, ru: 1.3, rv: 0.44 * fw, rot: sd * 0.26, col: wingVn, fin: true, root: [0.2, sd * 0.45] });
+        for (const o of [0.7, 1.15, 1.6]) parts.push({ line: true, u0: 1.2, v0: sd * 0.5, u1: 1.6 - o * 0.9, v1: sd * (0.8 + o * 0.9), col: bodyDk, al: 0.7 });
+        parts.push({ line: true, u0: 2.6, v0: sd * 0.2, u1: 3.3, v1: sd * 0.55, col: bodyDk, al: 0.8 });
+        parts.push({ line: true, u0: 1.5, v0: sd * 0.5, u1: 0.3, v1: sd * 0.6, col: bodyDk, al: 0.6 });
       }
-      const a = 3.6 * K;
+      const a = 5.0 * K;
 
       paintCritter(parts, d.x + 3, d.y + 4, d.a, a, 0.85, true);
 
@@ -1690,67 +1682,63 @@
     }
 
     // ducklings: a little line following the duck
-    function ducklingParts() {
-      const b = [250, 204, 72], h = [255, 226, 112], w = [226, 164, 50], k = [16, 16, 14];
-      return [
-        { u: 2.5, v: -0.45, ru: 0.2, rv: 0.2, col: k, eye: true }, { u: 2.5, v: 0.45, ru: 0.2, rv: 0.2, col: k, eye: true },
-        { u: 3.5, v: 0, ru: 0.6, rv: 0.4, col: [240, 130, 40] },
-        { u: 2.3, v: 0, ru: 1.05, rv: 1.0, col: h },
-        { u: -0.2, v: -0.75, ru: 1.0, rv: 0.5, col: w }, { u: -0.2, v: 0.75, ru: 1.0, rv: 0.5, col: w },
-        { u: 0, v: 0, ru: 1.7, rv: 1.4, col: b }
-      ];
-    }
     function stepDucklings(dt) {
       if (!duck) { ducklings.length = 0; return; }
-      if (!ducklings.length) for (let i = 0; i < 4; i++) ducklings.push({ x: duck.x - Math.cos(duck.a) * (54 + 29 * i) * K, y: duck.y - Math.sin(duck.a) * (54 + 29 * i) * K, a: duck.a, wk: 0 });
-      let lx = duck.x, ly = duck.y, la = duck.a, gap = 54 * K;
+      if (!ducklings.length) for (let i = 0; i < 4; i++) ducklings.push({ x: duck.x - Math.cos(duck.a) * (76 + 40 * i) * K, y: duck.y - Math.sin(duck.a) * (76 + 40 * i) * K, a: duck.a, wk: 0 });
+      let lx = duck.x, ly = duck.y, la = duck.a, gap = 76 * K;
       for (let i = 0; i < ducklings.length; i++) {
-        const d = ducklings[i], side = (i % 2 ? 1 : -1) * 5 * K;
+        const d = ducklings[i], side = (i % 2 ? 1 : -1) * 7 * K;
         const tx = lx - Math.cos(la) * gap - Math.sin(la) * side, ty = ly - Math.sin(la) * gap + Math.cos(la) * side, dx = tx - d.x, dy = ty - d.y, dist = Math.hypot(dx, dy);
         if (dist > 0.5) {
-          const sp = Math.min(dist * 3.2, 22 * K);
+          const sp = Math.min(dist * 3.2, 26 * K);
           d.x += dx / dist * sp * dt; d.y += dy / dist * sp * dt;
           const da = Math.atan2(Math.sin(Math.atan2(dy, dx) - d.a), Math.cos(Math.atan2(dy, dx) - d.a));
           d.a += da * Math.min(1, dt * 6);
         }
         d.wk -= dt;
         if (d.wk <= 0 && dist > 3 * K) { d.wk = 0.5; stamp(d.x - Math.cos(d.a) * 6 * K, d.y - Math.sin(d.a) * 6 * K, 1, 0.2); }
-        lx = d.x; ly = d.y; la = d.a; gap = 29 * K;
+        lx = d.x; ly = d.y; la = d.a; gap = 40 * K;
       }
     }
     function drawDucklings() {
       if (!ducklings.length) return;
-      const parts = ducklingParts(), a = 3.7 * K;
+      const a = 5.2 * K;
       ducklings.forEach((d, i) => {
-        const bob = Math.sin(t * 2.2 + i * 1.7) * 0.6;
+        const parts = duckParts(true, t * 1.3 + i * 1.7), bob = Math.sin(t * 2.2 + i * 1.7) * 0.6;
         paintCritter(parts, d.x + 2, d.y + 3, d.a, a, 1, true);
         paintCritter(parts, d.x, d.y + bob, d.a, a, 1, false);
       });
     }
 
     // heron: lands at the edge, wades, locks on, strikes, gulps its catch, then flies off
-    const HA = () => 9.5 * K, IDLE = 0.28;
+    const HA = () => 11.5 * K, IDLE = 0.28;
     function heronParts(h) {
       const ext = h.ext, spread = h.spread, a0 = h.flap;
       const body = P.dark ? [160, 176, 198] : [112, 128, 150], wing = P.dark ? [104, 120, 146] : [82, 98, 122], tipc = [26, 30, 40], neck = P.dark ? [238, 241, 245] : [204, 208, 214];
       const hu = 2.2 + Math.max(ext, -0.2) * 6.6, hv = h.look, curl = clamp(h.curl, 0, 1) * (1 - clamp(ext, 0, 1) * 0.85);
       const p = [];
-      p.push({ u: hu + 0.95, v: hv + hv * 0.3, ru: 0.95, rv: 0.16, rot: hv * 0.35, col: [236, 178, 52] });
+      p.push({ u: hu + 1.8, v: hv + hv * 0.5, ru: 0.2, rv: 0.12, col: [120, 84, 24] }, { u: hu + 0.95, v: hv + hv * 0.3, ru: 0.95, rv: 0.16, rot: hv * 0.35, col: [236, 178, 52] });
       p.push({ u: hu + 0.2, v: hv - 0.27, ru: 0.1, rv: 0.1, col: [16, 16, 14], eye: true }, { u: hu + 0.2, v: hv + 0.27, ru: 0.1, rv: 0.1, col: [16, 16, 14], eye: true });
-      p.push({ u: hu, v: hv, ru: 0.52, rv: 0.4, col: neck });
+      p.push({ u: hu, v: hv, ru: 0.52, rv: 0.4, col: neck, gloss: true });
       p.push({ u: hu - 0.75, v: hv, ru: 0.6, rv: 0.1, col: [30, 34, 46] });
       if (h.swallow > 0) { const s = h.swallow, u = lerp(hu, 1.6, s); p.unshift({ u, v: hv * (1 - s), ru: 0.55, rv: 0.5, col: [255, 170, 150] }); }
       for (let i = 0; i < 6; i++) {
         const s = i / 5;
         p.push({ u: lerp(1.6, hu - 0.5, s), v: hv * s * s + Math.sin(s * Math.PI) * curl * 0.95, ru: 0.4, rv: 0.34, col: neck });
       }
-      if (spread < 0.05) p.push({ u: -0.3, v: -0.72, ru: 1.7, rv: 0.55, col: wing }, { u: -0.3, v: 0.72, ru: 1.7, rv: 0.55, col: wing });
-      p.push({ u: 0, v: 0, ru: 1.9, rv: 1.15, col: body }, { u: -2.3, v: 0, ru: 1.0, rv: 0.45, col: wing });
+      if (spread < 0.05) p.push({ u: -0.3, v: -0.72, ru: 1.7, rv: 0.55, col: wing, tex: "feather" }, { u: -0.3, v: 0.72, ru: 1.7, rv: 0.55, col: wing, tex: "feather" });
+      p.push({ u: 0, v: 0, ru: 1.9, rv: 1.15, col: body, tex: "feather", gloss: true }, { u: -2.3, v: 0, ru: 1.0, rv: 0.45, col: wing });
       if (spread >= 0.05) {
         const fl = 0.8 + 0.2 * Math.sin(a0), w = 0.8 + 2.2 * spread * fl, rw = 0.5 + 2.2 * spread * fl;
         p.unshift({ u: -0.7, v: -(w + rw * 0.75), ru: 0.9, rv: Math.max(0.2, rw * 0.35), col: tipc }, { u: -0.7, v: w + rw * 0.75, ru: 0.9, rv: Math.max(0.2, rw * 0.35), col: tipc });
         p.push({ u: -3.0, v: -0.18, ru: 1.3, rv: 0.07, col: wing }, { u: -3.0, v: 0.18, ru: 1.3, rv: 0.07, col: wing });
         p.push({ u: -0.4, v: -w, ru: 1.3, rv: rw, col: wing }, { u: -0.4, v: w, ru: 1.3, rv: rw, col: wing });
+      }
+      const dkl = P.dark ? [70, 82, 104] : [58, 70, 92];
+      for (const sd of [-1, 1]) {
+        p.push({ line: true, u0: hu - 0.6, v0: hv, u1: hu - 2.2, v1: hv * 0.6 + sd * 0.38, col: [30, 34, 46], al: 0.9 });
+        if (spread < 0.05) for (let i = 0; i < 3; i++) p.push({ line: true, u0: 0.9, v0: sd * (0.55 + i * 0.25), u1: -1.9, v1: sd * (0.85 + i * 0.2), col: dkl, al: 0.6 });
+        else for (let i = 0; i < 4; i++) { const fl2 = 0.8 + 0.2 * Math.sin(a0), w2 = 0.8 + 2.2 * spread * fl2, rw2 = 0.5 + 2.2 * spread * fl2; p.push({ line: true, u0: -0.2, v0: sd * 0.8, u1: -0.7 - i * 0.45, v1: sd * (w2 + rw2 * (0.5 + 0.18 * i)), col: dkl, al: 0.65 }); }
       }
       return p;
     }
@@ -2037,6 +2025,7 @@
         const ux = (px - cx) * ca + (py - cy) * sa, vy = -(px - cx) * sa + (py - cy) * ca;
         for (let q = 0; q < parts.length; q++) {
           const m = parts[q];
+          if (m.line) continue;
           let du = ux - m.u * a, dv = vy - m.v * a;
           if (m.rot) { const cr = Math.cos(m.rot), sr = Math.sin(m.rot), tu = du * cr + dv * sr; dv = -du * sr + dv * cr; du = tu; }
           const nu = du / (m.ru * a), nv = dv / (m.rv * a);
@@ -2049,11 +2038,13 @@
       for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
         const x = c * cw, y = r * ch, kk = (r - r0) * W + (c - c0);
         let n = 0, first = -1, fnu = 0, fnv = 0;
-        for (let q = 0; q < 10; q += 2) {
+        const qmax = shadowOnly ? 2 : 10;
+        for (let q = 0; q < qmax; q += 2) {
           if (!probe(x + (q === 0 ? 0.5 : SUB[q - 2]) * cw, y + (q === 0 ? 0.5 : SUB[q - 1]) * ch)) continue;
           n++;
           if (first < 0 || q === 0) { first = probeN.q; fnu = probeN.nu; fnv = probeN.nv; }
         }
+        if (shadowOnly && n) n = 5;
         nA[kk] = n; fA[kk] = first; uA[kk] = fnu; vA[kk] = fnv;
       }
       if (!shadowOnly && !pure) {
@@ -2066,7 +2057,7 @@
             const nc = c + (q === 0 ? -1 : q === 1 ? 1 : 0), nr = r + (q === 2 ? -1 : q === 3 ? 1 : 0);
             if (nc < c0 || nc > c1 || nr < r0 || nr > r1) continue;
             const nk = (nr - r0) * W + (nc - c0);
-            if (nA[nk] >= 2 && !parts[fA[nk]].eye) src = fA[nk];
+            if (nA[nk] >= 2 && !parts[fA[nk]].eye && !parts[fA[nk]].fin) src = fA[nk];
           }
           if (src < 0) continue;
           ctx.fillStyle = css(pack(outlineOf(parts[src].col)));
@@ -2092,11 +2083,44 @@
           continue;
         }
 
+        if (m.fin) {
+          const px = x + cw / 2, py = y + ch / 2, rt = m.root || [m.u, m.v];
+          const lu = (px - cx) * ca + (py - cy) * sa - rt[0] * a, lv = -(px - cx) * sa + (py - cy) * ca - rt[1] * a;
+          const ray = Math.floor(Math.atan2(lv, lu) * 9) & 1, dwx = ca * lu - sa * lv, dwy = sa * lu + ca * lv;
+          ctx.globalAlpha = (P.dark ? 0.5 : 0.6) * dm * Math.min(1, cover * 1.4) * (ray ? 1 : 0.55); ctx.fillStyle = css(pack(m.col));
+          const fx0 = sn(x + gap), fy0 = sn(y + gap); ctx.fillRect(fx0, fy0, sn(x + cw - gap) - fx0, sn(y + ch - gap) - fy0);
+          if (ray || cover > 0.7) { ctx.globalAlpha = (ray ? 0.9 : 0.4) * dm; glyphAt(ray ? lineGlyph(dwx, dwy).charCodeAt(0) : 46, pack(mul(m.col, P.dark ? 1.3 : 0.6)), px, py); }
+          continue;
+        }
         const drawCol = edge && P.dark ? mul(tile, 0.85) : tile;
         ctx.globalAlpha = 0.97 * dm * (cover >= 0.4 ? 1 : cover * 1.8); ctx.fillStyle = css(pack(drawCol));
         const x0 = sn(x + gap), y0 = sn(y + gap); ctx.fillRect(x0, y0, sn(x + cw - gap) - x0, sn(y + ch - gap) - y0);
-        ctx.globalAlpha = (m.eye ? 0.95 : (P.dark ? 0.3 : 0.14)) * dm;
-        glyphAt(m.eye ? 111 : lumRamp(tile).charCodeAt(0), pack(m.eye ? [30, 26, 20] : mul(m.col, P.dark ? 0.5 : 0.4)), x + cw / 2, y + ch / 2);
+        let texG = null;
+        if (m.tex && !m.eye && cover > 0.9 && lit > 0.7 && !((c + r) & 1)) {
+          texG = m.tex === "feather" || m.tex === "scale" ? (Math.abs(ca) > Math.abs(sa) * 0.8 ? (ca > 0 ? ")" : "(") : (sa > 0 ? "v" : "^")) : m.tex === "vein" ? "+" : m.tex === "band" ? "=" : ".";
+        }
+        if (texG) {
+          ctx.globalAlpha = (P.dark ? 0.36 : 0.3) * dm; glyphAt(texG.charCodeAt(0), pack(mul(m.col, P.dark ? 0.6 : 0.5)), x + cw / 2, y + ch / 2);
+        } else if (m.gloss && !m.eye && lit > 1.07 && cover > 0.8) {
+          ctx.globalAlpha = 0.45 * dm; glyphAt(42, pack(mixC(m.col, [255, 255, 255], 0.8)), x + cw / 2, y + ch / 2);
+        } else {
+          ctx.globalAlpha = (m.eye ? 0.95 : (P.dark ? 0.3 : 0.14)) * dm;
+          glyphAt(m.eye ? 111 : lumRamp(tile).charCodeAt(0), pack(m.eye ? [30, 26, 20] : mul(m.col, P.dark ? 0.5 : 0.4)), x + cw / 2, y + ch / 2);
+        }
+      }
+      if (!shadowOnly) {
+        const seen = new Set();
+        for (const m of parts) {
+          if (!m.line) continue;
+          const lx0 = cx + (ca * m.u0 - sa * m.v0) * a, ly0 = cy + (sa * m.u0 + ca * m.v0) * a, lx1 = cx + (ca * m.u1 - sa * m.v1) * a, ly1 = cy + (sa * m.u1 + ca * m.v1) * a;
+          const len = Math.hypot(lx1 - lx0, ly1 - ly0), n = Math.max(1, Math.ceil(len / (Math.min(cw, ch) * 0.55))), g = lineGlyph(lx1 - lx0, ly1 - ly0).charCodeAt(0);
+          ctx.globalAlpha = (m.al == null ? 0.85 : m.al) * alpha;
+          for (let q = 0; q <= n; q++) {
+            const px = lx0 + (lx1 - lx0) * q / n, py = ly0 + (ly1 - ly0) * q / n, cc = Math.floor(px / cw), rw = Math.floor(py / ch), key = cc * 4096 + rw;
+            if (seen.has(key)) continue; seen.add(key);
+            glyphAt(g, pack(m.col), cc * cw + cw / 2, rw * ch + ch / 2);
+          }
+        }
       }
     }
     const probeN = { nu: 0, nv: 0, q: 0 };
@@ -2115,20 +2139,28 @@
         { u: 2.0 + tongue * 1.15, v: 0, ru: 0.28, rv: 0.28, col: [246, 134, 152] },
         { u: 1.9 + tongue * 0.6, v: 0, ru: 0.65 * tongue, rv: 0.16, col: [228, 86, 114] }
       ] : [];
-      return [
+      const toeC = P.dark ? [60, 150, 48] : [40, 118, 30], lnC = P.dark ? [30, 96, 26] : [12, 58, 10], ridge = P.dark ? [176, 238, 112] : [124, 200, 72];
+      const hind = 1.25 * fl, out = [
         { u: 1.48, v: -0.66, ru: 0.18, rv: 0.18, col: pupil, eye: true }, { u: 1.48, v: 0.66, ru: 0.18, rv: 0.18, col: pupil, eye: true },
         { u: 1.4, v: -0.66, ru: 0.44, rv: 0.44, col: eye, eye: true }, { u: 1.4, v: 0.66, ru: 0.44, rv: 0.44, col: eye, eye: true },
         { u: 1.88, v: -0.22, ru: 0.14, rv: 0.14, col: pupil }, { u: 1.88, v: 0.22, ru: 0.14, rv: 0.14, col: pupil },
-        ...flick,
-        ...sac,
-        { u: -0.2, v: -0.42, ru: 0.3, rv: 0.24, col: spot }, { u: -0.45, v: 0.38, ru: 0.28, rv: 0.22, col: spot },
-
+        ...flick, ...sac,
+        { u: -0.2, v: -0.42, ru: 0.3, rv: 0.24, col: spot }, { u: -0.45, v: 0.38, ru: 0.28, rv: 0.22, col: spot }, { u: 0.35, v: 0.5, ru: 0.22, rv: 0.18, col: spot }, { u: -0.8, v: -0.2, ru: 0.24, rv: 0.2, col: spot },
         { u: 0.4, v: 0, ru: 0.6, rv: 0.42, col: belly },
-        { u: 1.15, v: 0, ru: 0.98, rv: 0.92, col: head },
-        { u: -0.1, v: 0, ru: 1.52, rv: 1.12, col: body },
+        { u: 1.15, v: 0, ru: 0.98, rv: 0.92, col: head, gloss: true },
+        { u: -0.1, v: 0, ru: 1.52, rv: 1.12, col: body, tex: "dot", gloss: true },
         { u: 0.7, v: -1.3, ru: 0.82, rv: 0.3, col: leg, rot: 0.5 }, { u: 0.7, v: 1.3, ru: 0.82, rv: 0.3, col: leg, rot: -0.5 },
-        { u: -1.0, v: -1.25 * fl, ru: 1.32, rv: 0.52, col: leg, rot: -0.55 }, { u: -1.0, v: 1.25 * fl, ru: 1.32, rv: 0.52, col: leg, rot: 0.55 }
+        { u: -1.0, v: -hind, ru: 1.32, rv: 0.52, col: leg, rot: -0.55 }, { u: -1.0, v: hind, ru: 1.32, rv: 0.52, col: leg, rot: 0.55 },
+        { u: 1.55, v: -1.78, ru: 0.5, rv: 0.42, col: toeC, fin: true, root: [1.25, -1.5] }, { u: 1.55, v: 1.78, ru: 0.5, rv: 0.42, col: toeC, fin: true, root: [1.25, 1.5] },
+        { u: -2.4, v: -(hind + 0.9), ru: 0.75, rv: 0.6, col: toeC, fin: true, root: [-1.85, -(hind + 0.45)] }, { u: -2.4, v: hind + 0.9, ru: 0.75, rv: 0.6, col: toeC, fin: true, root: [-1.85, hind + 0.45] }
       ];
+      out.push({ line: true, u0: 1.84, v0: -0.5, u1: 1.94, v1: 0, col: lnC, al: 0.9 }, { line: true, u0: 1.94, v0: 0, u1: 1.84, v1: 0.5, col: lnC, al: 0.9 });
+      for (const sd of [-1, 1]) {
+        out.push({ line: true, u0: 1.0, v0: sd * 0.62, u1: -0.9, v1: sd * 0.95, col: ridge, al: 0.7 });
+        out.push({ line: true, u0: 1.45, v0: sd * 1.6, u1: 1.95, v1: sd * 1.3, col: lnC, al: 0.85 }, { line: true, u0: 1.45, v0: sd * 1.7, u1: 2.0, v1: sd * 1.75, col: lnC, al: 0.85 });
+        for (const o of [0.15, 0.55, 0.95]) out.push({ line: true, u0: -2.0, v0: sd * (hind + 0.45), u1: -3.0, v1: sd * (hind + o), col: lnC, al: 0.85 });
+      }
+      return out;
     }
     function frogPad() { return pads.find(p => !p.lotus) || null; }
     function stepFrog(dt) {
@@ -2206,7 +2238,7 @@
     function drawFrog() {
       const f = frog;
       if (!f) return;
-      const pp = padPos(f.pad), a = pp.R * 0.28;
+      const pp = padPos(f.pad), a = pp.R * 0.36;
       let x, y, lift = 0, jumping = false;
       if (f.state === "hopOut") {
         const u = Math.min(1, f.hop), e = u * u * (3 - 2 * u);
@@ -2228,18 +2260,29 @@
       paintCritter(parts, x, y - lift, f.ang, a, 1, false);
     }
 
-    function duckParts() {
-      const white = [246, 244, 234], wing = [208, 206, 192], k = [16, 16, 14];
-      return [
-        { u: 2.45, v: -0.45, ru: 0.17, rv: 0.17, col: k, eye: true }, { u: 2.45, v: 0.45, ru: 0.17, rv: 0.17, col: k, eye: true },
-        { u: 3.25, v: 0, ru: 0.8, rv: 0.52, col: [255, 148, 28] },
-        { u: 2.3, v: 0, ru: 0.95, rv: 0.85, col: white },
-        { u: 1.45, v: 0, ru: 0.55, rv: 0.8, col: white },
-        { u: -0.9, v: -0.62, ru: 0.32, rv: 0.22, col: [58, 104, 196] }, { u: -0.9, v: 0.62, ru: 0.32, rv: 0.22, col: [58, 104, 196] },
-        { u: -0.2, v: -0.6, ru: 1.45, rv: 0.55, col: wing }, { u: -0.2, v: 0.6, ru: 1.45, rv: 0.55, col: wing },
-        { u: 0, v: 0, ru: 2.1, rv: 1.35, col: white },
-        { u: -2.25, v: 0, ru: 0.7, rv: 0.5, col: [176, 172, 156] }
-      ];
+    function duckParts(baby, tt) {
+      const W = baby ? [252, 214, 84] : [246, 244, 234], Wd = baby ? [232, 178, 58] : [210, 208, 194], Wt = baby ? [222, 158, 44] : [180, 176, 160];
+      const bill = [255, 148, 28], billDk = [214, 104, 18], k = [16, 16, 14], foot = [255, 138, 30], dk = baby ? [150, 96, 20] : [152, 150, 136];
+      const pd = Math.sin(tt * 5), hu = 2.35 + Math.sin(tt * 2.6) * 0.1, p = [];
+      p.push({ u: hu + 0.12, v: -0.52, ru: 0.2, rv: 0.2, col: k, eye: true }, { u: hu + 0.12, v: 0.52, ru: 0.2, rv: 0.2, col: k, eye: true });
+      p.push({ u: hu + 0.95, v: -0.17, ru: 0.08, rv: 0.08, col: [150, 70, 10] }, { u: hu + 0.95, v: 0.17, ru: 0.08, rv: 0.08, col: [150, 70, 10] });
+      p.push({ u: hu + 1.8, v: 0, ru: 0.22, rv: 0.3, col: billDk }, { u: hu + 1.05, v: 0, ru: 0.85, rv: 0.52, col: bill, gloss: true });
+      p.push({ u: hu, v: 0, ru: 1.0, rv: 0.92, col: W, gloss: true }, { u: 1.45, v: 0, ru: 0.62, rv: 0.84, col: W });
+      if (!baby) p.push({ u: -0.95, v: -0.8, ru: 0.55, rv: 0.17, col: [70, 116, 200] }, { u: -0.95, v: 0.8, ru: 0.55, rv: 0.17, col: [70, 116, 200] });
+      p.push({ u: -1.75, v: -0.62, ru: 0.95, rv: 0.3, col: Wt }, { u: -1.75, v: 0.62, ru: 0.95, rv: 0.3, col: Wt });
+      p.push({ u: -0.3, v: -0.74, ru: 1.6, rv: 0.62, col: Wd, tex: "feather" }, { u: -0.3, v: 0.74, ru: 1.6, rv: 0.62, col: Wd, tex: "feather" });
+      p.push({ u: 0, v: 0, ru: 2.2, rv: 1.45, col: W, tex: "feather", gloss: true });
+      p.push({ u: -2.55, v: 0, ru: 0.95, rv: 0.55, col: Wt }, { u: -3.1, v: 0, ru: 0.4, rv: 0.28, col: Wt });
+      for (const sd of [-1, 1]) {
+        const ph = sd * pd, fu = -2.05 + 0.65 * ph;
+        p.push({ u: fu - 0.45, v: sd * 1.25, ru: 0.78, rv: 0.4, col: foot, fin: true, root: [-1.45, sd * 0.85] });
+      }
+      for (const sd of [-1, 1]) {
+        p.push({ line: true, u0: hu + 0.35, v0: sd * 0.3, u1: hu + 1.95, v1: 0, col: billDk, al: 0.8 });
+        for (let i = 0; i < 3; i++) p.push({ line: true, u0: 0.7 - i * 0.2, v0: sd * (0.5 + i * 0.22), u1: -1.7 - i * 0.2, v1: sd * (0.85 + i * 0.16), col: dk, al: 0.55 });
+        p.push({ line: true, u0: 1.8, v0: sd * 0.35, u1: 0.7, v1: sd * 0.55, col: dk, al: 0.4 });
+      }
+      return p;
     }
     function stepDuck(dt) {
       if (Qn().fx < 2) { duck = null; return; }
@@ -2256,7 +2299,7 @@
       }
       {
         let rx = 0, ry = 0, hpx = 0, hpy = 0;
-        const R = 105 * K, hardR = 60 * K, MID = N >> 1;
+        const R = 125 * K, hardR = 75 * K, MID = N >> 1;
         for (const f of fish) {
           if (f.seen < 0.3) continue;
           const fx = headX(f), fy = headY(f);
@@ -2291,7 +2334,7 @@
     function drawDuck() {
       const d = duck;
       if (!d) return;
-      const a = 9.5 * K, parts = duckParts(), bob = Math.sin(t * 1.4) * 0.8;
+      const a = 13 * K, parts = duckParts(false, t), bob = Math.sin(t * 1.4) * 0.8;
       paintCritter(parts, d.x + 3, d.y + 4, d.a, a, 1, true);
       paintCritter(parts, d.x, d.y + bob, d.a, a, 1, false);
     }
